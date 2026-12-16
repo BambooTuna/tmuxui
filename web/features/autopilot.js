@@ -38,7 +38,7 @@ function renderAutopilot(st, fillTexts) {
   }
   showAutopilotError(autopilotRequestError
     || (st.settings.enabled && !st.judge ? 'ON ですが、Claude の接続設定が見つからないため動いていません。' : '')
-    || (st.lastError ? `直近のエラー: ${st.lastError}` : ''));
+    || (st.lastError ? `直近のエラー (${formatAutopilotTime(st.lastErrorAt)}): ${st.lastError}` : ''));
 
   autopilotSavedTexts = { approve: st.texts.approve || '', deny: st.texts.deny || '' };
   if (fillTexts) fillAutopilotTexts();

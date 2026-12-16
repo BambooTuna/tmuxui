@@ -93,6 +93,9 @@ function openPaneFromUrl(href) {
   for (const s of state.sessions) {
     for (const w of s.windows) {
       if (w.panes.some(p => p.target === target)) {
+        // 設定画面を開いたまま通知をタップしても、その pane が前に出るように設定を閉じる
+        hideSettingsPages();
+        $('view-settings').classList.remove('active');
         showWindowDetail(s.name, w.index, target);
         return true;
       }
