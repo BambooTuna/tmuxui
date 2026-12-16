@@ -167,13 +167,13 @@ async function saveAutopilotTexts() {
 }
 
 // 保存していない変更があれば、戻る前に破棄してよいか確かめる
-async function leaveAutopilotRules() {
+async function leaveAutopilotRules(instant) {
   if (autopilotTextsDirty()) {
     if (!await showModal({ message: '保存していない変更を破棄しますか？', okLabel: '破棄', okDanger: true })) return;
     fillAutopilotTexts();
     updateAutopilotSave();
   }
-  hideSettingsPages();
+  hideSettingsPages(instant);
 }
 
 function initAutopilot() {

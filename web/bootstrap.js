@@ -18,16 +18,6 @@ async function applyStoredPreferences() {
 document.addEventListener('DOMContentLoaded', () => {
   state.token = new URLSearchParams(location.search).get('token') || '';
 
-  // PWA: 初期履歴を上書きして「白い画面」への戻りを防止
-  if (window.navigator.standalone) {
-    history.replaceState({ tmuxui: true }, '');
-    window.addEventListener('popstate', e => {
-      if (!e.state || !e.state.tmuxui) {
-        history.pushState({ tmuxui: true }, '');
-      }
-    });
-  }
-
   initSettings();
   initAutopilot();
   initPush();
@@ -37,6 +27,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initSnippetSheet();
   initRemoteScrollButtons();
   initTextView();
+  initBack(); // 各画面の要素がそろってから (開閉を見張る)
 
   connectWS();
   applyStoredPreferences();
