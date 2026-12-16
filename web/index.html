@@ -129,6 +129,34 @@
           </div>
         </div>
       </div>
+      <div class="settings-section" id="autopilot-section" hidden>
+        <div class="settings-section-title">Autopilot</div>
+        <p class="settings-hint">herdr 上で確認待ちになったエージェントに、下の条件で代わりに答えます。判断と判断後の動きはホストの claude CLI が行います (python3 と claude が必要)。</p>
+        <div class="settings-row">
+          <span class="settings-row-label">状態: <span id="autopilot-state">—</span></span>
+          <div class="theme-switch">
+            <button type="button" id="autopilot-on" class="theme-switch-btn">ON</button>
+            <button type="button" id="autopilot-off" class="theme-switch-btn">OFF</button>
+          </div>
+        </div>
+        <p id="autopilot-error" class="settings-error" hidden></p>
+        <label class="autopilot-label" for="autopilot-approve">承認する条件</label>
+        <textarea id="autopilot-approve" class="autopilot-textarea" rows="6"></textarea>
+        <label class="autopilot-label" for="autopilot-deny">却下する条件</label>
+        <textarea id="autopilot-deny" class="autopilot-textarea" rows="3" placeholder="例: main への force push は却下する"></textarea>
+        <p class="settings-hint">どちらにも当たらない・判断できない確認は何もせず、本人の操作を待ちます。</p>
+        <label class="autopilot-label" for="autopilot-after">判断後の動き (空なら何もしない)</label>
+        <textarea id="autopilot-after" class="autopilot-textarea" rows="3" placeholder="例: 判断できなかったときとエラーのときだけ、〇〇 の notify ツールで自分に通知する"></textarea>
+        <label class="autopilot-label" for="autopilot-tools">判断後の動きで使ってよいツール (空白・改行区切り)</label>
+        <textarea id="autopilot-tools" class="autopilot-textarea" rows="1" placeholder="例: mcp__server__notify"></textarea>
+        <div class="modal-buttons">
+          <button type="button" id="autopilot-save" class="modal-btn modal-btn-ok">条件を保存</button>
+        </div>
+        <div class="settings-subsection">
+          <div class="settings-subsection-title">最近の判断</div>
+          <ul id="autopilot-events" class="autopilot-events"></ul>
+        </div>
+      </div>
       <div class="settings-section">
         <div class="settings-section-title">アップデート</div>
         <div class="settings-row">
@@ -365,12 +393,13 @@
   <script src="features/sessions.js?v=9"></script>
   <script src="features/webterm.js?v=36"></script>
   <script src="features/input-bar.js?v=2"></script>
-  <script src="features/settings.js?v=3"></script>
+  <script src="features/settings.js?v=4"></script>
+  <script src="features/autopilot.js?v=1"></script>
   <script src="features/filer.js?v=4"></script>
   <script src="features/snippet.js?v=1"></script>
   <script src="features/text-view.js?v=2"></script>
 
   <!-- bootstrap -->
-  <script src="bootstrap.js?v=3"></script>
+  <script src="bootstrap.js?v=4"></script>
 </body>
 </html>

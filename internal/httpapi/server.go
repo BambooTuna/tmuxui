@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/BambooTuna/tmuxui/internal/autopilot"
 	"github.com/BambooTuna/tmuxui/internal/backend"
 	"github.com/BambooTuna/tmuxui/internal/hub"
 	"github.com/BambooTuna/tmuxui/internal/prefs"
@@ -27,6 +28,7 @@ type Config struct {
 	Registry    *backend.BackendRegistry
 	Preferences *prefs.Preferences
 	Updates     *selfupdate.UpdateManager
+	Autopilot   *autopilot.Manager
 }
 
 // Server はHTTPハンドラの実体。かつてのパッケージ変数(preferences/registry/update manager)を
@@ -36,6 +38,7 @@ type Server struct {
 	registry    *backend.BackendRegistry
 	preferences *prefs.Preferences
 	updates     *selfupdate.UpdateManager
+	autopilot   *autopilot.Manager
 }
 
 // New はConfigからhttp.Handler(認証ミドルウェア込みのmux)を組み立てる。
@@ -45,6 +48,7 @@ func New(cfg Config) http.Handler {
 		registry:    cfg.Registry,
 		preferences: cfg.Preferences,
 		updates:     cfg.Updates,
+		autopilot:   cfg.Autopilot,
 	}
 
 	mux := http.NewServeMux()
@@ -74,6 +78,10 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("GET /api/update/releases", s.handleUpdateReleases)
 	mux.HandleFunc("POST /api/update/check", s.handleUpdateCheck)
 	mux.HandleFunc("POST /api/update/apply", s.handleUpdateApply)
+	mux.HandleFunc("GET /api/autopilot", s.handleAutopilotStatus)
+	mux.HandleFunc("PUT /api/autopilot/texts", s.handleAutopilotTexts)
+	mux.HandleFunc("POST /api/autopilot/start", s.handleAutopilotStart)
+	mux.HandleFunc("POST /api/autopilot/stop", s.handleAutopilotStop)
 	mux.HandleFunc("GET /api/claude/commands", handleClaudeCommands)
 	mux.HandleFunc("GET /api/snippets", handleSnippetList)
 	mux.HandleFunc("GET /api/snippets/{name}", handleSnippetContent)

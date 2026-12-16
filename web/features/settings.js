@@ -30,7 +30,7 @@ function applyTheme(theme, save) {
 
 function updateThemeButtons() {
   const current = getCachedTheme();
-  const btns = document.querySelectorAll('.theme-switch-btn');
+  const btns = document.querySelectorAll('.theme-switch-btn[data-theme-value]');
   for (const btn of btns) {
     btn.classList.toggle('active', btn.dataset.themeValue === current);
   }
@@ -43,6 +43,7 @@ function showSettings() {
   document.getElementById('view-settings').classList.add('active');
   updateThemeButtons();
   loadUpdateStatus();
+  loadAutopilot();
 }
 
 // ===== アップデート =====
