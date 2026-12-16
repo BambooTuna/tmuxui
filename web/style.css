@@ -37,6 +37,10 @@
   --tint-done: #30d158;
   --tint-idle: rgba(235, 235, 245, 0.35);
   --tint-blocked-bg: rgba(255, 69, 58, 0.12);
+  /* Fills (スイッチの溝・入力欄の下地・押している間の行) */
+  --fill: rgba(120, 120, 128, 0.32);
+  --fill-pressed: rgba(255, 255, 255, 0.08);
+  --segment-selected: #636366;
   /* Radii */
   --radius-sm: 10px;
   --radius-md: 14px;
@@ -87,6 +91,9 @@
   --separator: rgba(60, 60, 67, 0.12);
   --separator-strong: rgba(60, 60, 67, 0.2);
   --tint-blocked-bg: rgba(255, 69, 58, 0.08);
+  --fill: rgba(120, 120, 128, 0.16);
+  --fill-pressed: rgba(0, 0, 0, 0.06);
+  --segment-selected: #fff;
 }
 
 [data-theme="pastel"] .btn-back:active,
@@ -125,157 +132,307 @@
 [data-theme="pastel"] .snippet-item:active,
 [data-theme="pastel"] .snippet-create-btn:active { background: rgba(0,0,0,0.06); }
 
-/* ===== Settings View ===== */
+/* ===== Settings View =====
+   iOS の設定アプリに倣ったグループ化リスト。行は角丸のグループにまとめて細い線で区切り、
+   説明はグループの下 (.settings-footer) に置く。ON/OFF はスイッチ、行全体が押せるものは
+   押した瞬間に背景を変える。 */
+/* 左右を同じ幅にして、題名を画面の中央に置く (.header の flex より後勝ちにするため詳細度を上げている) */
+.header.settings-header {
+  display: grid;
+  grid-template-columns: 80px 1fr 80px;
+}
+.settings-header .btn-back { justify-self: start; }
+
 .settings-header-title {
-  flex: 1;
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 600;
   text-align: center;
   color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+
+/* ヘッダー右の操作 (保存など) */
+.header-action {
+  justify-self: end;
+  min-height: 44px;
+  padding: 0 8px;
+  background: none;
+  border: none;
+  color: var(--accent);
+  font-family: var(--font-ui);
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.header-action:disabled { color: var(--muted-2); cursor: default; }
+.header-action:not(:disabled):active { opacity: 0.5; }
 
 .settings-body {
   flex: 1;
   overflow-y: auto;
-  padding: 16px;
+  padding: 20px 16px;
   padding-left:   calc(16px + var(--safe-left));
   padding-right:  calc(16px + var(--safe-right));
-  padding-bottom: calc(16px + var(--safe-bottom));
+  padding-bottom: calc(20px + var(--safe-bottom));
 }
 
-.settings-section {
-  margin-bottom: 24px;
-}
+.settings-section { margin-bottom: 28px; }
 
 .settings-section-title {
-  font-size: 12px;
-  font-weight: 700;
+  padding: 0 16px;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 400;
   color: var(--muted);
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  margin-bottom: 10px;
 }
 
-.settings-subsection {
-  margin-top: 20px;
-  padding-top: 16px;
-  border-top: 1px dashed var(--border);
-}
-.settings-subsection-title {
+.settings-footer {
+  padding: 8px 16px 0;
   font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-  margin-bottom: 10px;
-}
-.settings-hint {
-  font-size: 12px;
+  line-height: 1.45;
   color: var(--muted);
-  margin: 4px 0 10px;
+}
+.settings-error { color: var(--tint-blocked); }
+
+.settings-group {
+  list-style: none;
+  background: var(--bg2);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.settings-group > * { position: relative; }
+/* 行の区切り線。左端を文字の位置にそろえる */
+.settings-group > * + *::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 0;
+  height: 1px;
+  background: var(--separator);
 }
 
 .settings-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 14px 16px;
-  background: var(--bg2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  margin-bottom: 8px;
-}
-
-.settings-row-label {
-  font-size: 14px;
-  color: var(--text);
-}
-
-.theme-switch {
-  display: flex;
-  gap: 6px;
-}
-
-.theme-switch-btn {
-  padding: 6px 14px;
-  background: var(--bg3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--muted);
-  font-family: var(--font-ui);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
-}
-
-.theme-switch-btn.active {
-  background: var(--accent);
-  color: #fff;
-  border-color: var(--accent);
-}
-
-.theme-switch-btn:active { opacity: 0.8; }
-
-/* アップデートセクション: バージョン等の右寄せ薄色テキストとエラー表示 */
-.settings-value {
-  font-size: 13px;
-  color: var(--muted);
-  font-family: var(--mono);
-}
-
-/* Autopilot セクション: 条件テキストと判断ログ */
-.autopilot-label {
-  display: block;
-  font-size: 13px;
-  color: var(--text);
-  margin: 12px 0 6px;
-}
-.autopilot-textarea {
+  gap: 12px;
   width: 100%;
-  padding: 10px 12px;
-  background: var(--bg);
-  border: 2px solid var(--border);
-  border-radius: var(--radius-sm);
+  min-height: 48px;
+  padding: 8px 16px;
+  background: none;
+  border: none;
   color: var(--text);
   font-family: var(--font-ui);
   font-size: 16px;
-  line-height: 1.4;
-  resize: vertical;
+  text-align: left;
 }
-.autopilot-textarea:focus {
-  outline: none;
-  border-color: var(--accent);
+.settings-row > :first-child { flex: 1; min-width: 0; }
+
+/* 行全体がボタン: 実行する行 (色付き文字) と、下の階層へ進む行 (右向きの山形) */
+.settings-row-action,
+.settings-row-nav { cursor: pointer; }
+.settings-row-action { color: var(--accent); }
+.settings-row-action:disabled { color: var(--muted-2); cursor: default; }
+.settings-row-action:not(:disabled):active,
+.settings-row-nav:active,
+.autopilot-event:active { background: var(--fill-pressed); }
+.settings-row-nav::after {
+  content: '';
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  margin-right: 2px;
+  border: solid var(--muted-2);
+  border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
 }
-.autopilot-events {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+
+.settings-value {
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
-.autopilot-event {
-  padding: 10px 12px;
-  background: var(--bg2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  margin-bottom: 6px;
+
+/* スイッチ (ON/OFF) */
+.switch {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  flex-shrink: 0;
+  width: 51px;
+  height: 31px;
+  border-radius: 31px;
+  background: var(--fill);
+  cursor: pointer;
+  transition: background var(--transition);
+}
+.switch::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.15), 0 1px 1px rgba(0, 0, 0, 0.16);
+  transition: transform var(--transition);
+}
+.switch:checked { background: var(--tint-done); }
+.switch:checked::before { transform: translateX(20px); }
+.switch:disabled { opacity: 0.4; cursor: default; }
+
+/* 二択の切替 (テーマ) */
+.segmented {
+  display: flex;
+  padding: 2px;
+  background: var(--fill);
+  border-radius: 9px;
+}
+.segmented button {
+  min-width: 76px;
+  padding: 6px 10px;
+  background: none;
+  border: none;
+  border-radius: 7px;
+  color: var(--text);
+  font-family: var(--font-ui);
   font-size: 13px;
-  overflow-wrap: anywhere;
+  cursor: pointer;
 }
-.autopilot-event-head {
+.segmented button.active {
+  background: var(--segment-selected);
+  font-weight: 600;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.12), 0 1px 1px rgba(0, 0, 0, 0.08);
+}
+
+/* 行の右側に置く数値入力 (+ 単位) と選択 */
+.settings-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+.settings-field input {
+  width: 60px;
+  padding: 5px 8px;
+  background: var(--fill);
+  border: none;
+  border-radius: 7px;
+  color: var(--text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.settings-select {
+  max-width: 60%;
+  padding: 4px 0;
+  background: none;
+  border: none;
+  color: var(--muted);
+  font: inherit;
+  text-align-last: right;
+  cursor: pointer;
+}
+
+.settings-textarea {
+  display: block;
+  width: 100%;
+  min-height: 96px;
+  padding: 12px 16px;
+  background: none;
+  border: none;
+  border-radius: var(--radius-md);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 16px;
+  line-height: 1.5;
+  resize: none;
+  field-sizing: content; /* 対応ブラウザでは内容に合わせて伸びる。非対応なら rows の高さ */
+}
+.settings-textarea:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.switch:focus-visible,
+.segmented button:focus-visible,
+.settings-row:focus-visible,
+.settings-field input:focus-visible,
+.settings-select:focus-visible,
+.header-action:focus-visible,
+.autopilot-event:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.switch:focus-visible { outline-offset: 2px; }
+
+/* 下の階層のページ。設定のルートは隠さず上に重ねる (戻ったときにスクロール位置が残る)。
+   右から入り、同じ道筋で右へ戻る。 */
+.view.settings-subview {
+  display: flex;
+  visibility: hidden;
+  background: var(--bg);
+  transform: translateX(100%);
+  transition: transform var(--transition), visibility 0s 0.28s;
+}
+.view.settings-subview.active {
+  visibility: visible;
+  transform: none;
+  transition: transform var(--transition);
+}
+@media (prefers-reduced-motion: reduce) {
+  .view.settings-subview { transition: none; }
+  .switch, .switch::before { transition: none; }
+}
+
+/* 最近の判断: 1 行目に作業名、2 行目に結果と時刻、その下に理由 (3 行まで。押すと全文) */
+.autopilot-event {
+  display: block;
+  width: 100%;
+  padding: 12px 16px;
+  background: none;
+  border: none;
+  color: var(--text);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+.autopilot-event-title {
+  font-size: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.autopilot-event-meta {
   display: flex;
   gap: 8px;
+  margin-top: 4px;
+  font-size: 13px;
   color: var(--muted);
-  font-size: 12px;
-  margin-bottom: 4px;
+  font-variant-numeric: tabular-nums;
 }
-.autopilot-event-action { font-weight: 700; }
-.settings-error.autopilot-notice { color: var(--muted); }
+.autopilot-event-action { font-weight: 600; }
+.autopilot-event-action[data-action="approved"] { color: var(--tint-done); }
 .autopilot-event-action[data-action="escalated"],
-.autopilot-event-action[data-action="error"] { color: #ff6b6b; }
-
-.settings-error {
-  color: #ff6b6b;
-  font-size: 12px;
-  padding: 0 4px 8px;
+.autopilot-event-action[data-action="error"] { color: var(--tint-blocked); }
+.autopilot-event-reason {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  margin-top: 6px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--muted);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
+.autopilot-event[aria-expanded="true"] .autopilot-event-title { white-space: normal; }
+.autopilot-event[aria-expanded="true"] .autopilot-event-reason { display: block; }
 
 .modal-btn:disabled { opacity: 0.4; cursor: default; }
 

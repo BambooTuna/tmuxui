@@ -124,6 +124,8 @@ type Status struct {
 	Texts     Texts    `json:"texts"`
 	Events    []Event  `json:"events"`
 	LastError string   `json:"lastError"`
+	// 時刻は画面側でその端末の時間帯に直して出す (サーバーはコンテナ内で UTC のことがある)
+	LastErrorAt string `json:"lastErrorAt"`
 }
 
 type key struct {
@@ -147,8 +149,9 @@ type Manager struct {
 	fails    map[key]int
 	notified map[key]bool // 停止中の確認待ち通知を送ったか
 
-	errMu   sync.Mutex
-	lastErr string
+	errMu     sync.Mutex
+	lastErr   string
+	lastErrAt string
 }
 
 func New(agents Agents, judge Judge, notifier Notifier, p *prefs.Preferences) *Manager {
@@ -415,17 +418,17 @@ func (m *Manager) Status() Status {
 	s := loadSettings(m.prefs)
 	judge := m.judge.Configured()
 	m.errMu.Lock()
-	lastErr := m.lastErr
+	lastErr, lastErrAt := m.lastErr, m.lastErrAt
 	m.errMu.Unlock()
 	return Status{
 		Available: m.agents != nil, Judge: judge, Running: m.agents != nil && s.Enabled && judge,
-		Settings: s, Texts: m.Texts(), Events: m.Events(), LastError: lastErr,
+		Settings: s, Texts: m.Texts(), Events: m.Events(), LastError: lastErr, LastErrorAt: lastErrAt,
 	}
 }
 
 func (m *Manager) setErr(err error) {
 	m.errMu.Lock()
-	m.lastErr = m.now().Format("01/02 15:04 ") + err.Error()
+	m.lastErr, m.lastErrAt = err.Error(), m.now().Format(time.RFC3339)
 	m.errMu.Unlock()
 }
 
