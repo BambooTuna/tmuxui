@@ -242,6 +242,8 @@ function hideSettings() {
   document.getElementById('view-settings').classList.remove('active');
   var returnTo = state.settingsReturnView || 'sessions';
   document.getElementById(returnTo === 'detail' ? 'view-detail' : 'view-sessions').classList.add('active');
+  // 一覧は非表示の間にスクロール位置を失うので、戻るときに元の位置へ戻す
+  if (returnTo !== 'detail') restoreListScroll();
 }
 
 // ページロード時はキャッシュからテーマを即適用（フラッシュ防止）。DOMContentLoaded を

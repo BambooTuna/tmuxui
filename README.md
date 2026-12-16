@@ -9,7 +9,7 @@
 
 |  |  |
 |:--:|:--:|
-| **セッション一覧** (herdr / tmux 切替、エージェント状態ドット) | **設定** (自動アップデート・バージョン切替) |
+| **セッション一覧** (リポジトリごとに worktree をまとめ、タブの状態を 1 行で) | **設定** (自動アップデート・バージョン切替) |
 | <img src="docs/screenshots/list.png" width="320"> | <img src="docs/screenshots/settings.png" width="320"> |
 | **ペイン詳細: システム監視** (xterm.js で btop をそのまま描画) | **ペイン詳細: エージェント対話** (Claude Code に外出先から声かけ) |
 | <img src="docs/screenshots/pane_detail.png" width="320"> | <img src="docs/screenshots/pane_chat.png" width="320"> |
@@ -117,7 +117,8 @@ tailscale serve --bg off
 ## 主な機能
 
 - **tmux / herdr 両対応** — 起動時に自動判別、上部タブで切替
-- **リアルタイム閲覧** — セッション・ウィンドウ・ペインを一覧化、Claude Code のエージェント状態（作業中 / 待機）をドット表示
+- **リアルタイム閲覧** — herdr の workspace は同じリポジトリの本体と worktree をまとめて表示。1 行 = 1 workspace で、タブごとのエージェント状態（要対応 / 作業中 / 完了 / 待機）を色付きのセルで並べる。上部のボタンで「要対応だけ」などに絞り込める
+- **開き直しても続きから** — 見ていたタブ・一覧のスクロール位置・畳んだグループを端末側に保存し、アプリを開き直すとその画面に戻る
 - **xterm.js ベースの描画** — ANSI カラー・スクロールバック対応。バッファをプレーンテキストにしてコピー可能
 - **キー入力・コマンド送信** — 矢印 / Enter / Ctrl + 任意キー / スニペットをスマホから片手で
 - **スニペット** — `~/.config/tmuxui/snippets/*.json` に定型プロンプトを置いてワンタップ送信

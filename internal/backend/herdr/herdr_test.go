@@ -262,7 +262,8 @@ func TestHerdrBackendListSessionsMapsWorkspaceTabPane(t *testing.T) {
 				{
 					"pane_id": "w1:p1", "terminal_id": "term_abc", "workspace_id": "w1", "tab_id": "w1:t1",
 					"focused": true, "cwd": "/home/user/proj", "foreground_cwd": "/home/user/proj", "agent": "claude",
-					"agent_status": "working",
+					"agent_status":   "working",
+					"terminal_title": "\u25d1 fix login", "terminal_title_stripped": "fix login",
 				},
 			},
 		}, "", ""
@@ -301,8 +302,8 @@ func TestHerdrBackendListSessionsMapsWorkspaceTabPane(t *testing.T) {
 	if sess.AgentStatus != "working" {
 		t.Errorf("sess.AgentStatus = %q, want working (from workspace.list agent_status)", sess.AgentStatus)
 	}
-	if sess.WorktreeLabel != "" {
-		t.Errorf("sess.WorktreeLabel = %q, want empty (no worktree field in fixture)", sess.WorktreeLabel)
+	if sess.RepoKey != "" || sess.RepoName != "" || sess.LinkedWorktree {
+		t.Errorf("sess repo fields = %q/%q/%v, want empty (no worktree field in fixture)", sess.RepoKey, sess.RepoName, sess.LinkedWorktree)
 	}
 	if len(sess.Windows) != 1 {
 		t.Fatalf("len(sess.Windows) = %d, want 1", len(sess.Windows))
@@ -327,6 +328,9 @@ func TestHerdrBackendListSessionsMapsWorkspaceTabPane(t *testing.T) {
 	if pane.Cmd != "claude" {
 		t.Errorf("pane.Cmd = %q, want claude", pane.Cmd)
 	}
+	if pane.Title != "fix login" {
+		t.Errorf("pane.Title = %q, want %q (terminal_title_stripped, not the spinner-prefixed raw title)", pane.Title, "fix login")
+	}
 	if pane.Agent != "claude" {
 		t.Errorf("pane.Agent = %q, want claude", pane.Agent)
 	}
@@ -341,13 +345,14 @@ func TestHerdrBackendListSessionsMapsWorkspaceTabPane(t *testing.T) {
 	}
 }
 
-func TestHerdrBackendListSessionsMapsWorktreeLabel(t *testing.T) {
+func TestHerdrBackendListSessionsMapsRepoAndActiveTab(t *testing.T) {
 	s := newFakeHerdrServer(t)
 	s.on("workspace.list", func(json.RawMessage) (interface{}, string, string) {
 		return map[string]interface{}{
 			"workspaces": []map[string]interface{}{
 				{
-					"workspace_id": "w1", "number": 1, "label": "proj", "focused": false, "agent_status": "idle",
+					"workspace_id": "w1", "number": 1, "label": "proj", "focused": true, "agent_status": "idle",
+					"active_tab_id": "w1:t1",
 					"worktree": map[string]interface{}{
 						"repo_key": "/home/user/proj/.git", "repo_name": "proj",
 						"repo_root": "/home/user/proj", "checkout_path": "/home/user/proj",
@@ -356,6 +361,7 @@ func TestHerdrBackendListSessionsMapsWorktreeLabel(t *testing.T) {
 				},
 				{
 					"workspace_id": "w2", "number": 2, "label": "feat", "focused": false, "agent_status": "unknown",
+					"active_tab_id": "w2:t2",
 					"worktree": map[string]interface{}{
 						"repo_key": "/home/user/proj/.git", "repo_name": "proj",
 						"repo_root": "/home/user/proj", "checkout_path": "/home/user/.herdr/worktrees/proj/my-feature",
@@ -366,8 +372,13 @@ func TestHerdrBackendListSessionsMapsWorktreeLabel(t *testing.T) {
 			},
 		}, "", ""
 	})
+	// focusedは全体で1つ(w1:t1)だけ。w2は非フォーカスだがactive_tab_idでw2:t2が「今のタブ」になる。
 	s.on("tab.list", func(json.RawMessage) (interface{}, string, string) {
-		return map[string]interface{}{"tabs": []map[string]interface{}{}}, "", ""
+		return map[string]interface{}{"tabs": []map[string]interface{}{
+			{"tab_id": "w1:t1", "workspace_id": "w1", "number": 1, "label": "", "focused": true, "agent_status": "idle"},
+			{"tab_id": "w2:t1", "workspace_id": "w2", "number": 1, "label": "", "focused": false, "agent_status": "idle"},
+			{"tab_id": "w2:t2", "workspace_id": "w2", "number": 2, "label": "", "focused": false, "agent_status": "idle"},
+		}}, "", ""
 	})
 	s.on("pane.list", func(json.RawMessage) (interface{}, string, string) {
 		return map[string]interface{}{"panes": []map[string]interface{}{}}, "", ""
@@ -385,14 +396,25 @@ func TestHerdrBackendListSessionsMapsWorktreeLabel(t *testing.T) {
 		byName[s.Name] = s
 	}
 
-	if got := byName["w1"].WorktreeLabel; got != "proj" {
-		t.Errorf("w1.WorktreeLabel = %q, want proj (main checkout: repo name only)", got)
+	w1, w2, w3 := byName["w1"], byName["w2"], byName["w3"]
+	if w1.RepoKey != "/home/user/proj/.git" || w1.RepoName != "proj" || w1.LinkedWorktree {
+		t.Errorf("w1 repo = %q/%q/%v, want main checkout of proj", w1.RepoKey, w1.RepoName, w1.LinkedWorktree)
 	}
-	if got := byName["w2"].WorktreeLabel; got != "proj · my-feature" {
-		t.Errorf("w2.WorktreeLabel = %q, want %q (linked worktree: repo + dirname)", got, "proj · my-feature")
+	if w2.RepoKey != w1.RepoKey || w2.RepoName != "proj" || !w2.LinkedWorktree {
+		t.Errorf("w2 repo = %q/%q/%v, want linked worktree sharing w1's repo_key", w2.RepoKey, w2.RepoName, w2.LinkedWorktree)
 	}
-	if got := byName["w3"].WorktreeLabel; got != "" {
-		t.Errorf("w3.WorktreeLabel = %q, want empty (no worktree field)", got)
+	if w3.RepoKey != "" || w3.RepoName != "" || w3.LinkedWorktree {
+		t.Errorf("w3 repo = %q/%q/%v, want empty (no worktree field)", w3.RepoKey, w3.RepoName, w3.LinkedWorktree)
+	}
+
+	if len(w2.Windows) != 2 {
+		t.Fatalf("len(w2.Windows) = %d, want 2", len(w2.Windows))
+	}
+	if w2.Windows[0].Active || !w2.Windows[1].Active {
+		t.Errorf("w2 active = [%v %v], want [false true] (active_tab_id, not the global focused flag)", w2.Windows[0].Active, w2.Windows[1].Active)
+	}
+	if len(w1.Windows) != 1 || !w1.Windows[0].Active {
+		t.Errorf("w1.Windows = %+v, want one active window", w1.Windows)
 	}
 }
 

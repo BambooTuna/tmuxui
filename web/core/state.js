@@ -17,10 +17,24 @@ const state = {
   refreshing: false,
   claudeCommands: null,
   pinnedSessions: [],
+  // 一覧の状態フィルタ('' / 'blocked' / 'working' / 'done')。開き直したら全件に戻す(保存しない)。
+  statusFilter: '',
   settingsReturnView: 'sessions',
 };
 
 const $ = id => document.getElementById(id);
+
+// localStorageへのJSON保存。プライベートブラウズ等で例外になっても画面は動かす。
+function lsGet(key, fallback) {
+  try {
+    const v = JSON.parse(localStorage.getItem(key));
+    return v == null ? fallback : v;
+  } catch { return fallback; }
+}
+
+function lsSet(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+}
 
 function esc(str) {
   return String(str)
