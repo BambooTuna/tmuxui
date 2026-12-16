@@ -123,7 +123,8 @@ tailscale serve --bg off
 - **キー入力・コマンド送信** — 矢印 / Enter / Ctrl + 任意キー / スニペットをスマホから片手で
 - **スニペット** — `~/.config/tmuxui/snippets/*.json` に定型プロンプトを置いてワンタップ送信
 - **権限承認 (AUTO モードあり)** — Claude Code の権限プロンプトをスマホから即応
-- **Autopilot (herdr)** — 確認待ちで止まったエージェントに代わりに答える。設定画面で ON/OFF と「承認する条件」「却下する条件」「判断後の動き」「判断後の動きで使ってよいツール」を文章で書く。どちらの条件にも当たらない確認は何もせず本人を待つ。ON にすると herdr に「【削除不可】autopilot」workspace を作り、ホスト側で `python3` と `claude` CLI を使って動く (閉じると止まる)。通知などは「判断後の動き」に書き、使う MCP ツールを許可欄に書く (例: `mcp__<server>__<tool>`)。設定とログは `~/.config/tmuxui/autopilot/`
+- **Autopilot (herdr)** — 確認待ちで止まったエージェントに代わりに答える。設定画面で ON/OFF と「承認する条件」「却下する条件」を文章で書く。どちらの条件にも当たらない確認は何もせず本人を待つ。判断は tmuxui 自身が Claude の API で行い、接続情報は環境変数 (`ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_BASE_URL`) か、無ければ `~/.claude/settings.json` の `env` から読む。設定とログは `~/.config/tmuxui/autopilot/`
+- **通知 (Web Push)** — 設定画面で端末ごとに ON にすると、判断できなかった確認・エラー (設定で承認・却下や、Autopilot が OFF の間の確認待ちも) を通知する。タップするとその pane を開く。iPhone は Safari の「ホーム画面に追加」から開いた tmuxui でのみ許可できる (HTTPS 必須)。鍵と購読先は `~/.config/tmuxui/push/`
 - **ファイラー** — ホスト側ディレクトリの参照、`~/.tmuxui/uploads/YYYY-MM-DD/` へのアップロード、HTML ファイルのブラウザプレビュー
 - **セッション作成・削除・改名** — スマホ操作で新しい作業単位を立ち上げ
 - **自動アップデート・バージョン切替** — 設定画面から任意のリリースバージョンにその場で切替

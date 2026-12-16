@@ -1,39 +1,67 @@
 package herdr
 
-// autopilot の起動・停止に使う herdr 操作。autopilot はホスト側で動かす必要があるため
-// (claude CLI や MCP の設定がホストにある)、herdr に専用 workspace を作ってその中で実行する。
+// herdr の agent 系 API (agent.list / agent.get / agent.read / agent.send_keys)。
+// pane 系と違い、herdr が認識したコーディングエージェントの状態 (idle / working / blocked など)
+// を扱える。autopilot が確認待ち (blocked) の検知と応答に使う。
 
-// CreateWorkspace は workspace を作り、その workspace ID と最初の pane ID を返す。
-func (b *HerdrBackend) CreateWorkspace(label, cwd string) (workspaceID, paneID string, err error) {
+// Agent は agent.list / agent.get が返すエージェント 1 件。
+type Agent struct {
+	PaneID         string `json:"pane_id"`
+	Agent          string `json:"agent"`
+	Status         string `json:"agent_status"`
+	Cwd            string `json:"cwd"`
+	Focused        bool   `json:"focused"`
+	StateChangeSeq uint64 `json:"state_change_seq"`
+	Title          string `json:"terminal_title_stripped"`
+	Session        *struct {
+		Value string `json:"value"`
+	} `json:"agent_session"`
+}
+
+// SessionID は Claude Code などが報告したセッション ID (無ければ空)。
+func (a Agent) SessionID() string {
+	if a.Session == nil {
+		return ""
+	}
+	return a.Session.Value
+}
+
+func (b *HerdrBackend) ListAgents() ([]Agent, error) {
 	var out struct {
-		Workspace struct {
-			WorkspaceID string `json:"workspace_id"`
-		} `json:"workspace"`
-		RootPane struct {
-			PaneID string `json:"pane_id"`
-		} `json:"root_pane"`
+		Agents []Agent `json:"agents"`
 	}
-	params := map[string]any{"focus": false, "label": label}
-	if cwd != "" {
-		params["cwd"] = cwd
+	if err := b.client.call("agent.list", struct{}{}, &out); err != nil {
+		return nil, err
 	}
-	if err := b.client.call("workspace.create", params, &out); err != nil {
-		return "", "", err
-	}
-	return out.Workspace.WorkspaceID, out.RootPane.PaneID, nil
+	return out.Agents, nil
 }
 
-// RunInPane はコマンド文字列を入力して Enter を送る。
-func (b *HerdrBackend) RunInPane(paneID, command string) error {
-	return b.client.call("pane.send_input", map[string]any{
-		"pane_id": paneID, "text": command, "keys": []string{"enter"},
-	}, nil)
+func (b *HerdrBackend) GetAgent(target string) (Agent, error) {
+	var out struct {
+		Agent Agent `json:"agent"`
+	}
+	err := b.client.call("agent.get", map[string]any{"target": target}, &out)
+	return out.Agent, err
 }
 
-func (b *HerdrBackend) PaneExists(paneID string) bool {
-	return b.client.call("pane.get", map[string]string{"pane_id": paneID}, nil) == nil
+// ReadAgentScreen は表示中の画面をテキストで返す。blocked 中は alternate screen の
+// 履歴 (recent) が読めないため visible を使う (herdr が agent_not_idle を返す)。
+func (b *HerdrBackend) ReadAgentScreen(target string) (string, error) {
+	var out struct {
+		Read struct {
+			Text string `json:"text"`
+		} `json:"read"`
+	}
+	err := b.client.call("agent.read", map[string]any{"target": target, "source": "visible"}, &out)
+	return out.Read.Text, err
 }
 
+// SendAgentKeys は論理キー名 (enter, esc, down, "1" など) を送る。herdr が全キーを検証してから書き込む。
+func (b *HerdrBackend) SendAgentKeys(target string, keys []string) error {
+	return b.client.call("agent.send_keys", map[string]any{"target": target, "keys": keys}, nil)
+}
+
+// CloseWorkspace は旧版 autopilot (herdr workspace で動くスクリプト) を片付けるときに使う。
 func (b *HerdrBackend) CloseWorkspace(workspaceID string) error {
 	return b.client.call("workspace.close", map[string]string{"workspace_id": workspaceID}, nil)
 }

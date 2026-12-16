@@ -1,59 +1,100 @@
-// Package autopilot は、herdr 上で確認待ちになったエージェントを代わりに捌くスクリプト (autopilot.py)
-// の起動・停止と、その判断条件テキストの読み書きを受け持つ。
+// Package autopilot は herdr 上で確認待ち (blocked) になったコーディングエージェントに代わりに答える。
 //
-// 判断と通知はスクリプト側 (ホスト上の claude CLI) が行う。tmuxui はコンテナ内で動くことがあり
-// claude CLI や MCP の設定に触れないため、herdr に専用 workspace を作ってホスト側で実行させる。
-// ドメイン知識 (どの通知手段を使うか等) は持たず、使う人がテキストで書く。
+// 普段は agent.list を数秒おきに見るだけで LLM は使わない。blocked を見つけたら画面と
+// 実行しようとしている操作を Claude に渡し、使う人が文章で書いた条件で判断させる。
+//   - approve  → 承認キーを送る
+//   - deny     → 却下キーを送る
+//   - escalate → 何もしない (本人が答える)
+//
+// 判断の結果は判断ログ (log.jsonl) に残し、設定に応じて Web Push で知らせる。
+// autopilot が止まっている間も、確認待ちが出たら知らせられる。
 package autopilot
 
 import (
 	"bufio"
-	_ "embed"
+	"context"
 	"encoding/json"
 	"fmt"
+	"log"
+	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
+	"regexp"
+	"sync"
 	"time"
-)
 
-//go:embed autopilot.py
-var script []byte
+	"github.com/BambooTuna/tmuxui/internal/backend/herdr"
+	"github.com/BambooTuna/tmuxui/internal/prefs"
+	"github.com/BambooTuna/tmuxui/internal/push"
+)
 
 const (
-	workspaceLabel = "【削除不可】autopilot"
-	// スクリプトは毎周 (5 秒) heartbeat を書く。これより古ければ止まっているとみなす
-	heartbeatTTL = 30 * time.Second
+	tickInterval = 5 * time.Second
+	// focused は herdr 上で最後に触った pane というだけで、本人が見ているとは限らない。
+	// 入力の衝突を避けて少し待ち、放置されていたら捌く。
+	focusGrace = 30 * time.Second
+	// キーを送ってから、確認が消えたかを見るまでの待ち時間
+	settleWait = 3 * time.Second
+	// 同じ確認で続けて失敗したら 1 回だけ知らせる回数
+	failNotifyAt = 3
 	maxEvents    = 50
-	// 起動後に heartbeat を待つ回数 (0.5 秒刻み)
-	startWaitSteps = 20
 )
 
-// Host は autopilot を動かす herdr の操作 (herdr.HerdrBackend が実装する)。
-type Host interface {
-	CreateWorkspace(label, cwd string) (workspaceID, paneID string, err error)
-	RunInPane(paneID, command string) error
-	PaneExists(paneID string) bool
+// Agents は autopilot が使う herdr の操作 (herdr.HerdrBackend が実装する)。
+type Agents interface {
+	ListAgents() ([]herdr.Agent, error)
+	GetAgent(target string) (herdr.Agent, error)
+	ReadAgentScreen(target string) (string, error)
+	SendAgentKeys(target string, keys []string) error
 	CloseWorkspace(workspaceID string) error
 }
 
-// Texts は判断条件。ファイル名はスクリプトと共有している。
+type Judge interface {
+	Configured() bool
+	Judge(ctx context.Context, req Request) (Decision, error)
+}
+
+type Notifier interface {
+	Send(ctx context.Context, m push.Message) (int, error)
+}
+
+// Request は判断の入力。
+type Request struct {
+	Agent       herdr.Agent
+	Screen      string
+	PendingTool string // Claude Code の transcript から取った確認待ちの tool 呼び出し全文 (取れなければ空)
+	Approve     string
+	Deny        string
+}
+
+// Decision は判断の結果。Keys は approve / deny のときに押すキー。
+type Decision struct {
+	Decision string   `json:"decision"` // approve | deny | escalate
+	Keys     []string `json:"keys"`
+	Reason   string   `json:"reason"`
+	Summary  string   `json:"summary"`
+}
+
+// Settings は preferences.json の "autopilot" キー。
+type Settings struct {
+	Enabled         bool `json:"enabled"`
+	NotifyDecisions bool `json:"notifyDecisions"` // 承認・却下したときも知らせる
+	NotifyBlocked   bool `json:"notifyBlocked"`   // autopilot が止まっている間に確認待ちが出たら知らせる
+}
+
+func loadSettings(p *prefs.Preferences) Settings {
+	s := Settings{NotifyBlocked: true}
+	if raw, ok := p.GetAll()["autopilot"]; ok {
+		b, _ := json.Marshal(raw)
+		json.Unmarshal(b, &s)
+	}
+	return s
+}
+
+// Texts は判断条件 (~/.config/tmuxui/autopilot/ のテキスト)。
 type Texts struct {
 	Approve string `json:"approve"` // approve.md 承認する条件
 	Deny    string `json:"deny"`    // deny.md 却下する条件
-	After   string `json:"after"`   // after.md 判断後の動き (空なら何もしない)
-	Tools   string `json:"tools"`   // tools.txt 判断後の動きで使ってよいツール
-}
-
-var textFiles = []struct {
-	name string
-	get  func(*Texts) *string
-}{
-	{"approve.md", func(t *Texts) *string { return &t.Approve }},
-	{"deny.md", func(t *Texts) *string { return &t.Deny }},
-	{"after.md", func(t *Texts) *string { return &t.After }},
-	{"tools.txt", func(t *Texts) *string { return &t.Tools }},
 }
 
 // defaultApprove は承認条件の初期値。外部送信や本番操作はここに含めず、どちらにも当たらない確認として本人に回す。
@@ -76,118 +117,262 @@ type Event struct {
 }
 
 type Status struct {
-	Available bool    `json:"available"` // herdr 連携が有効か
-	Running   bool    `json:"running"`
-	Texts     Texts   `json:"texts"`
-	Events    []Event `json:"events"`
+	Available bool     `json:"available"` // herdr 連携が有効か
+	Judge     bool     `json:"judge"`     // Claude の接続情報があるか
+	Running   bool     `json:"running"`   // 有効かつ判断できる状態か
+	Settings  Settings `json:"settings"`
+	Texts     Texts    `json:"texts"`
+	Events    []Event  `json:"events"`
+	LastError string   `json:"lastError"`
 }
 
-type state struct {
-	WorkspaceID string `json:"workspace_id"`
-	PaneID      string `json:"pane_id"`
+type key struct {
+	pane string
+	seq  uint64
 }
 
 type Manager struct {
-	host  Host // nil なら herdr 連携なし
-	dir   string
-	home  string
-	now   func() time.Time
-	sleep func(time.Duration)
+	agents   Agents // nil なら herdr 連携なし
+	judge    Judge
+	notifier Notifier
+	prefs    *prefs.Preferences
+	dir      string // ~/.config/tmuxui/autopilot
+	home     string // Claude Code の transcript を探す $HOME
+	now      func() time.Time
+	sleep    func(time.Duration)
+
+	// 以下は Run のループ (1 goroutine) だけが触る
+	handled  map[string]uint64 // pane -> 捌き終えた state_change_seq
+	seen     map[key]time.Time // 初めて blocked を見た時刻
+	fails    map[key]int
+	notified map[key]bool // 停止中の確認待ち通知を送ったか
+
+	errMu   sync.Mutex
+	lastErr string
 }
 
-func New(host Host) *Manager {
+func New(agents Agents, judge Judge, notifier Notifier, p *prefs.Preferences) *Manager {
 	home, _ := os.UserHomeDir()
-	return &Manager{host: host, home: home, dir: filepath.Join(home, ".config", "tmuxui", "autopilot"),
-		now: time.Now, sleep: time.Sleep}
+	return &Manager{
+		agents: agents, judge: judge, notifier: notifier, prefs: p,
+		dir: filepath.Join(home, ".config", "tmuxui", "autopilot"), home: home,
+		now: time.Now, sleep: time.Sleep,
+		handled: map[string]uint64{}, seen: map[key]time.Time{}, fails: map[key]int{}, notified: map[key]bool{},
+	}
 }
 
 func (m *Manager) path(name string) string { return filepath.Join(m.dir, name) }
 
-func (m *Manager) loadState() state {
-	var s state
-	b, _ := os.ReadFile(m.path("state.json"))
-	json.Unmarshal(b, &s)
-	return s
+func (m *Manager) Run(ctx context.Context) {
+	if m.agents == nil {
+		return
+	}
+	m.migrateFromWorkspace()
+	t := time.NewTicker(tickInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			m.tick(ctx)
+		}
+	}
 }
 
-func (m *Manager) saveState(s state) error {
-	b, _ := json.Marshal(s)
-	return os.WriteFile(m.path("state.json"), b, 0o600)
-}
-
-// Running はスクリプトの heartbeat が新しいかで判断する (pane が残っていてもスクリプトが落ちていれば false)。
-func (m *Manager) Running() bool {
-	b, err := os.ReadFile(m.path("heartbeat"))
+// migrateFromWorkspace は旧版 (herdr workspace でスクリプトを動かす方式) の後始末。
+// 旧スクリプトが動いたままだと同じ確認を二重に捌くため workspace を閉じ、動いていたなら有効のまま引き継ぐ。
+// 旧版は「判断後の動き」で承認・却下も知らせる使い方だったので、承認・却下の通知も ON で引き継ぐ。
+func (m *Manager) migrateFromWorkspace() {
+	b, err := os.ReadFile(m.path("state.json"))
 	if err != nil {
-		return false
+		return
 	}
-	sec, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
-	return err == nil && m.now().Sub(time.Unix(sec, 0)) < heartbeatTTL
+	var old struct {
+		WorkspaceID string `json:"workspace_id"`
+	}
+	json.Unmarshal(b, &old)
+	if old.WorkspaceID != "" {
+		if err := m.agents.CloseWorkspace(old.WorkspaceID); err == nil {
+			s := loadSettings(m.prefs)
+			s.Enabled = true
+			s.NotifyDecisions = true
+			m.SaveSettings(s)
+			log.Printf("autopilot: 旧版の workspace %s を閉じ、tmuxui 内での実行に切り替えました", old.WorkspaceID)
+		}
+	}
+	for _, f := range []string{"state.json", "heartbeat", "lock", "autopilot.py", "after.md", "tools.txt", "__pycache__"} {
+		os.RemoveAll(m.path(f))
+	}
 }
 
-func (m *Manager) Start() error {
-	if m.host == nil {
-		return fmt.Errorf("herdr 連携が無効なため autopilot を起動できません")
+func (m *Manager) SaveSettings(s Settings) {
+	m.prefs.Merge(map[string]any{"autopilot": map[string]any{
+		"enabled": s.Enabled, "notifyDecisions": s.NotifyDecisions, "notifyBlocked": s.NotifyBlocked,
+	}})
+}
+
+func (m *Manager) tick(ctx context.Context) {
+	agents, err := m.agents.ListAgents()
+	if err != nil {
+		m.setErr(err)
+		return
 	}
-	if m.Running() {
-		return nil
+	live := map[key]bool{}
+	for _, a := range agents {
+		if a.Status == "blocked" {
+			live[key{a.PaneID, a.StateChangeSeq}] = true
+		}
 	}
-	if err := os.MkdirAll(m.dir, 0o700); err != nil {
-		return err
+	for k := range m.seen {
+		if !live[k] {
+			delete(m.seen, k)
+			delete(m.fails, k)
+			delete(m.notified, k)
+		}
 	}
-	// pane は残っているがスクリプトが落ちている場合は作り直す
-	if s := m.loadState(); s.WorkspaceID != "" {
-		m.host.CloseWorkspace(s.WorkspaceID)
+
+	s := loadSettings(m.prefs)
+	running := s.Enabled && m.judge.Configured()
+	for _, a := range agents {
+		if a.Status != "blocked" {
+			continue
+		}
+		k := key{a.PaneID, a.StateChangeSeq}
+		first, ok := m.seen[k]
+		if !ok {
+			first = m.now()
+			m.seen[k] = first
+		}
+		if !running {
+			if s.NotifyBlocked && !m.notified[k] {
+				m.notified[k] = true
+				m.notify(ctx, a, "確認待ち", "", "blocked")
+			}
+			continue
+		}
+		if m.handled[a.PaneID] == a.StateChangeSeq || (a.Focused && m.now().Sub(first) < focusGrace) {
+			continue
+		}
+		if err := m.handle(ctx, a, s); err != nil {
+			m.onFail(ctx, a, err)
+			continue
+		}
+		m.handled[a.PaneID] = a.StateChangeSeq // 成功した確認だけ済みにする (失敗なら次周で再試行)
 	}
-	// スクリプトは tmuxui のバージョンに合わせて毎回書き直す
-	scriptPath := m.path("autopilot.py")
-	if err := os.WriteFile(scriptPath, script, 0o700); err != nil {
-		return err
-	}
-	ws, pane, err := m.host.CreateWorkspace(workspaceLabel, m.home)
+}
+
+var truncated = regexp.MustCompile(`(?m)more lines|…|\.\.\.$`)
+
+func (m *Manager) handle(ctx context.Context, a herdr.Agent, s Settings) error {
+	screen, err := m.agents.ReadAgentScreen(a.PaneID)
 	if err != nil {
 		return err
 	}
-	if err := m.saveState(state{WorkspaceID: ws, PaneID: pane}); err != nil {
+	tool := m.pendingTool(a)
+	t := m.Texts()
+	d, err := m.judge.Judge(ctx, Request{Agent: a, Screen: screen, PendingTool: tool, Approve: t.Approve, Deny: t.Deny})
+	if err != nil {
 		return err
 	}
-	// workspace を作った直後はシェルが初期化中で入力を取りこぼすことがあるため、少し待ってから流す
-	m.sleep(time.Second)
-	if err := m.host.RunInPane(pane, "python3 -I "+shellQuote(scriptPath)); err != nil {
-		return err
+	// 画面が省略されていて全文も取れないなら、承認・却下せず本人へ
+	if d.Decision != "escalate" && tool == "" && truncated.MatchString(screen) {
+		d = Decision{Decision: "escalate", Reason: "確認内容が画面外で省略されていて全文を確認できませんでした。" + d.Reason}
 	}
-	// heartbeat が書かれるまで待って、起動できたかを呼び出し元に返す
-	for i := 0; i < startWaitSteps; i++ {
-		if m.Running() {
+	if (d.Decision == "approve" || d.Decision == "deny") && len(d.Keys) > 0 {
+		if !m.stillBlocked(a) { // 判断中に本人が答えていたら何もしない
+			m.record(a, "skipped", nil, "判断中に状態が変わった")
 			return nil
 		}
-		m.sleep(500 * time.Millisecond)
+		if err := m.agents.SendAgentKeys(a.PaneID, d.Keys); err != nil {
+			return err
+		}
+		m.sleep(settleWait)
+		if !m.stillBlocked(a) {
+			action, label := "approved", "承認"
+			if d.Decision == "deny" {
+				action, label = "denied", "却下"
+			}
+			m.record(a, action, d.Keys, d.Reason)
+			if s.NotifyDecisions {
+				m.notify(ctx, a, label, d.Reason, action)
+			}
+			return nil
+		}
+		d.Summary = fmt.Sprintf("キー %v を送ったが確認が消えませんでした。%s", d.Keys, d.Reason)
 	}
-	return fmt.Errorf("起動しましたが応答がありません。herdr の %q workspace の表示を確認してください", workspaceLabel)
+	reason := d.Summary
+	if reason == "" {
+		reason = d.Reason
+	}
+	m.record(a, "escalated", nil, reason)
+	m.notify(ctx, a, "判断待ち", reason, "escalated")
+	return nil
 }
 
-func (m *Manager) Stop() error {
-	if m.host == nil {
-		return nil
+func (m *Manager) onFail(ctx context.Context, a herdr.Agent, err error) {
+	log.Printf("autopilot: %s: %v", a.PaneID, err)
+	m.setErr(err)
+	k := key{a.PaneID, a.StateChangeSeq}
+	m.fails[k]++
+	// 黙って失敗し続けないよう、同じ確認で続けて失敗したら 1 回だけ記録して知らせる
+	if m.fails[k] == failNotifyAt {
+		m.record(a, "error", nil, err.Error())
+		m.notify(ctx, a, "捌けず止まっています", err.Error(), "error")
 	}
-	s := m.loadState()
-	os.Remove(m.path("heartbeat"))
-	if s.WorkspaceID == "" {
-		return nil
+}
+
+func (m *Manager) stillBlocked(a herdr.Agent) bool {
+	cur, err := m.agents.GetAgent(a.PaneID)
+	return err == nil && cur.Status == "blocked" && cur.StateChangeSeq == a.StateChangeSeq
+}
+
+// notify は Web Push で知らせる。タップするとその pane を開く。
+func (m *Manager) notify(ctx context.Context, a herdr.Agent, label, body, kind string) {
+	if m.notifier == nil {
+		return
 	}
-	m.saveState(state{})
-	return m.host.CloseWorkspace(s.WorkspaceID)
+	if body == "" {
+		body = a.Cwd
+	}
+	msg := push.Message{
+		Title: fmt.Sprintf("%s: %s", label, title(a)),
+		Body:  truncate(body, 300),
+		URL:   "/?pane=" + url.QueryEscape("herdr:"+a.PaneID),
+		Tag:   fmt.Sprintf("%s#%d", a.PaneID, a.StateChangeSeq),
+	}
+	if _, err := m.notifier.Send(ctx, msg); err != nil {
+		log.Printf("autopilot: push (%s): %v", kind, err)
+		m.setErr(fmt.Errorf("通知に失敗: %w", err))
+	}
+}
+
+func (m *Manager) record(a herdr.Agent, action string, keys []string, reason string) {
+	if keys == nil {
+		keys = []string{}
+	}
+	e := Event{Time: m.now().Format(time.RFC3339), Pane: a.PaneID, Agent: a.Agent, Title: title(a),
+		Action: action, Keys: keys, Reason: reason}
+	log.Printf("autopilot: %s %s %s %v %s", e.Pane, e.Agent, action, keys, reason)
+	b, _ := json.Marshal(e)
+	if err := os.MkdirAll(m.dir, 0o700); err != nil {
+		return
+	}
+	f, err := os.OpenFile(m.path("log.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	f.Write(append(b, '\n'))
 }
 
 func (m *Manager) Texts() Texts {
-	t := Texts{}
-	for _, f := range textFiles {
-		b, err := os.ReadFile(m.path(f.name))
-		if err == nil {
-			*f.get(&t) = string(b)
-		} else if f.name == "approve.md" {
-			*f.get(&t) = defaultApprove
-		}
+	t := Texts{Approve: defaultApprove}
+	if b, err := os.ReadFile(m.path("approve.md")); err == nil {
+		t.Approve = string(b)
+	}
+	if b, err := os.ReadFile(m.path("deny.md")); err == nil {
+		t.Deny = string(b)
 	}
 	return t
 }
@@ -196,12 +381,10 @@ func (m *Manager) SetTexts(t Texts) error {
 	if err := os.MkdirAll(m.dir, 0o700); err != nil {
 		return err
 	}
-	for _, f := range textFiles {
-		if err := os.WriteFile(m.path(f.name), []byte(*f.get(&t)), 0o600); err != nil {
-			return err
-		}
+	if err := os.WriteFile(m.path("approve.md"), []byte(t.Approve), 0o600); err != nil {
+		return err
 	}
-	return nil
+	return os.WriteFile(m.path("deny.md"), []byte(t.Deny), 0o600)
 }
 
 // Events は判断ログ (log.jsonl) の新しい順に最大 maxEvents 件。
@@ -229,9 +412,34 @@ func (m *Manager) Events() []Event {
 }
 
 func (m *Manager) Status() Status {
-	return Status{Available: m.host != nil, Running: m.Running(), Texts: m.Texts(), Events: m.Events()}
+	s := loadSettings(m.prefs)
+	judge := m.judge.Configured()
+	m.errMu.Lock()
+	lastErr := m.lastErr
+	m.errMu.Unlock()
+	return Status{
+		Available: m.agents != nil, Judge: judge, Running: m.agents != nil && s.Enabled && judge,
+		Settings: s, Texts: m.Texts(), Events: m.Events(), LastError: lastErr,
+	}
 }
 
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+func (m *Manager) setErr(err error) {
+	m.errMu.Lock()
+	m.lastErr = m.now().Format("01/02 15:04 ") + err.Error()
+	m.errMu.Unlock()
+}
+
+func title(a herdr.Agent) string {
+	if a.Title != "" {
+		return a.Title
+	}
+	return a.PaneID
+}
+
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
 }

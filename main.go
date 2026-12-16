@@ -20,6 +20,7 @@ import (
 	"github.com/BambooTuna/tmuxui/internal/httpapi"
 	"github.com/BambooTuna/tmuxui/internal/hub"
 	"github.com/BambooTuna/tmuxui/internal/prefs"
+	"github.com/BambooTuna/tmuxui/internal/push"
 	"github.com/BambooTuna/tmuxui/internal/selfupdate"
 )
 
@@ -61,8 +62,8 @@ func main() {
 	registry.Register("tmux", tmuxBackend)
 	tmuxBackend.OnTopologyChange(h.BroadcastPaneList)
 
-	// autopilot は herdr 上でスクリプトを動かすため、herdr 連携があるときだけ使える
-	var autopilotHost autopilot.Host
+	// autopilot は herdr の agent API を使うため、herdr 連携があるときだけ動く
+	var autopilotAgents autopilot.Agents
 	switch cfg.HerdrMode {
 	case "off":
 		// herdr連携を無効化
@@ -79,7 +80,7 @@ func main() {
 		herdrBackend := herdr.New(path)
 		herdrBackend.OnTopologyChange(h.BroadcastPaneList)
 		registry.Register("herdr", herdrBackend)
-		autopilotHost = herdrBackend
+		autopilotAgents = herdrBackend
 		if herdr.SocketReachable(path) {
 			log.Printf("herdr: connected via %s", path)
 		} else {
@@ -89,7 +90,7 @@ func main() {
 		herdrBackend := herdr.New(cfg.HerdrMode)
 		herdrBackend.OnTopologyChange(h.BroadcastPaneList)
 		registry.Register("herdr", herdrBackend)
-		autopilotHost = herdrBackend
+		autopilotAgents = herdrBackend
 		if !herdr.SocketReachable(cfg.HerdrMode) {
 			log.Printf("herdr: socket %s not reachable yet, will retry on demand", cfg.HerdrMode)
 		}
@@ -104,6 +105,13 @@ func main() {
 	defer updateCancel()
 	go updateManager.Run(updateCtx)
 
+	pushService, err := push.New(push.DefaultDir())
+	if err != nil {
+		log.Fatalf("push: %v", err)
+	}
+	autopilotManager := autopilot.New(autopilotAgents, autopilot.NewClaudeJudge(), pushService, preferences)
+	go autopilotManager.Run(updateCtx)
+
 	srv := &http.Server{
 		Addr: cfg.Addr(),
 		Handler: httpapi.New(httpapi.Config{
@@ -114,7 +122,8 @@ func main() {
 			Registry:    registry,
 			Preferences: preferences,
 			Updates:     updateManager,
-			Autopilot:   autopilot.New(autopilotHost),
+			Autopilot:   autopilotManager,
+			Push:        pushService,
 		}),
 	}
 
