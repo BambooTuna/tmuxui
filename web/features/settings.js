@@ -30,7 +30,7 @@ function applyTheme(theme, save) {
 
 function updateThemeButtons() {
   const current = getCachedTheme();
-  const btns = document.querySelectorAll('.theme-switch-btn[data-theme-value]');
+  const btns = document.querySelectorAll('[data-theme-value]');
   for (const btn of btns) {
     btn.classList.toggle('active', btn.dataset.themeValue === current);
   }
@@ -41,9 +41,22 @@ function showSettings() {
   document.getElementById('view-detail').classList.remove('active');
   document.getElementById('view-sessions').classList.remove('active');
   document.getElementById('view-settings').classList.add('active');
+  hideSettingsPages();
   updateThemeButtons();
   loadUpdateStatus();
   loadAutopilot();
+}
+
+// ===== 下の階層のページ =====
+// ルート(view-settings)は隠さず上に重ねる。重ねている間、下のルートは操作もフォーカスもさせない。
+function showSettingsPage(id) {
+  $(id).classList.add('active');
+  $('view-settings').inert = true;
+}
+
+function hideSettingsPages() {
+  for (const v of document.querySelectorAll('.settings-subview.active')) v.classList.remove('active');
+  $('view-settings').inert = false;
 }
 
 // ===== アップデート =====
@@ -133,27 +146,20 @@ function renderUpdateSection(status) {
   }
 }
 
+// エラーは、ルートと「バージョンを指定」ページの両方に出す(どちらで操作しても見えるように)
 function showUpdateError(msg) {
-  const el = $('update-error');
-  if (!el) return;
-  el.textContent = msg;
-  el.hidden = false;
+  for (const el of document.querySelectorAll('.update-error')) {
+    el.textContent = msg;
+    el.hidden = !msg;
+  }
 }
 
 function hideUpdateError() {
-  const el = $('update-error');
-  if (!el) return;
-  el.hidden = true;
-  el.textContent = '';
+  showUpdateError('');
 }
 
 function updateAutoUpdateInputs() {
-  const onBtn = $('update-auto-on');
-  const offBtn = $('update-auto-off');
-  if (onBtn && offBtn) {
-    onBtn.classList.toggle('active', !!currentAutoUpdatePrefs.enabled);
-    offBtn.classList.toggle('active', !currentAutoUpdatePrefs.enabled);
-  }
+  $('update-auto').checked = !!currentAutoUpdatePrefs.enabled;
   const intervalEl = $('update-interval-hours');
   // 入力中に上書きしない
   if (intervalEl && document.activeElement !== intervalEl) {
@@ -218,7 +224,7 @@ async function applyVersionSwitch() {
   if (!select || !btn || btn.disabled) return;
   const v = select.value;
   if (!v) return;
-  if (!window.confirm(`${v} に切り替えます。自動アップデートは OFF になります。よろしいですか？`)) return;
+  if (!await showModal({ message: `${v} に切り替えます。自動チェックは OFF になります。`, okLabel: '切替' })) return;
   btn.disabled = true;
   btn.dataset.applying = '1';
   const originalText = btn.textContent;
@@ -259,13 +265,18 @@ function initSettings() {
   document.getElementById('btn-settings').addEventListener('click', showSettings);
   document.getElementById('btn-settings-back').addEventListener('click', hideSettings);
 
-  for (const btn of document.querySelectorAll('.theme-switch-btn')) {
+  for (const btn of document.querySelectorAll('[data-theme-value]')) {
     btn.addEventListener('click', () => applyTheme(btn.dataset.themeValue));
+  }
+  for (const row of document.querySelectorAll('[data-settings-page]')) {
+    row.addEventListener('click', () => showSettingsPage(row.dataset.settingsPage));
+  }
+  for (const btn of document.querySelectorAll('[data-settings-back]')) {
+    btn.addEventListener('click', hideSettingsPages);
   }
   document.getElementById('update-check-btn').addEventListener('click', checkUpdateNow);
   document.getElementById('update-apply-btn').addEventListener('click', applyUpdateNow);
-  document.getElementById('update-auto-on').addEventListener('click', () => setAutoUpdateEnabled(true));
-  document.getElementById('update-auto-off').addEventListener('click', () => setAutoUpdateEnabled(false));
+  document.getElementById('update-auto').addEventListener('change', e => setAutoUpdateEnabled(e.target.checked));
   const intervalEl = document.getElementById('update-interval-hours');
   intervalEl.addEventListener('change', () => setAutoUpdateInterval(parseInt(intervalEl.value, 10)));
   intervalEl.addEventListener('blur', () => setAutoUpdateInterval(parseInt(intervalEl.value, 10)));

@@ -16,18 +16,18 @@ function showPushError(msg) {
   el.hidden = !msg;
 }
 
+// スイッチは操作の結果ではなく、実際の購読状態を映す (許可されなければ OFF に戻る)
 async function renderPushState() {
   if (!pushSupported()) {
-    $('push-state').textContent = '使えません';
-    showPushError('このブラウザでは通知を使えません。iPhone は Safari の「ホーム画面に追加」から開いてください。');
-    $('push-on').disabled = $('push-off').disabled = $('push-test').disabled = true;
+    showPushError('このブラウザでは通知を使えません。');
+    $('push-enabled').disabled = $('push-test').disabled = true;
     return;
   }
   const sub = pushReg && await pushReg.pushManager.getSubscription();
-  const on = !!sub && Notification.permission === 'granted';
-  $('push-state').textContent = on ? 'ON' : (Notification.permission === 'denied' ? 'ブラウザ側で拒否中' : 'OFF');
-  $('push-on').classList.toggle('active', on);
-  $('push-off').classList.toggle('active', !on);
+  $('push-enabled').checked = !!sub && Notification.permission === 'granted';
+  if (Notification.permission === 'denied') {
+    showPushError('この端末の設定で tmuxui の通知が拒否されています。端末の設定から許可してください。');
+  }
 }
 
 function urlBase64ToUint8Array(s) {
@@ -38,10 +38,7 @@ function urlBase64ToUint8Array(s) {
 async function pushOn() {
   showPushError('');
   try {
-    if (await Notification.requestPermission() !== 'granted') {
-      showPushError('通知が許可されませんでした。端末の設定で tmuxui の通知を許可してください。');
-      return;
-    }
+    if (await Notification.requestPermission() !== 'granted') return renderPushState();
     const { publicKey } = await apiFetch('/api/push');
     let sub = await pushReg.pushManager.getSubscription();
     if (!sub) {
@@ -117,8 +114,7 @@ function openPaneFromLaunchUrl() {
 }
 
 function initPush() {
-  $('push-on').addEventListener('click', pushOn);
-  $('push-off').addEventListener('click', pushOff);
+  $('push-enabled').addEventListener('change', e => (e.target.checked ? pushOn() : pushOff()));
   $('push-test').addEventListener('click', pushTest);
   if (!pushSupported()) {
     renderPushState();

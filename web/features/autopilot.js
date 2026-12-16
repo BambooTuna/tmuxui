@@ -3,6 +3,7 @@
 // ===== Autopilot =====
 // herdr 上で確認待ちになったエージェントに代わりに答える機能の ON/OFF・通知の設定と、判断条件テキストの編集。
 // 判断はサーバー (internal/autopilot) が行い、ここは /api/autopilot を読み書きするだけ。
+// 画面は設定のルート (スイッチ) と、その下の「判断の条件」「最近の判断」ページに分かれる。
 
 const AUTOPILOT_POLL_MS = 5000;
 const AUTOPILOT_ACTION_LABELS = {
@@ -12,132 +13,181 @@ const AUTOPILOT_ACTION_LABELS = {
   skipped: 'スキップ',
   error: 'エラー',
 };
-let autopilotBusy = false;
-let autopilotSettings = null;
+let autopilotPending = 0;      // 進行中の保存。この間はポーリングで画面を上書きしない
+let autopilotRequestError = ''; // 直近の保存の失敗 (次に成功するまで出す)
+let autopilotSavedTexts = { approve: '', deny: '' };
+let autopilotEventsKey = null;
 
 async function loadAutopilot() {
   try {
     renderAutopilot(await apiFetch('/api/autopilot'), true);
   } catch (e) {
-    showAutopilotError('状態を取得できませんでした');
+    autopilotRequestError = '状態を取得できませんでした';
+    showAutopilotError(autopilotRequestError);
   }
 }
 
-// fillTexts が true のときだけテキスト欄を上書きする (ポーリング中に編集内容を消さないため)
+// fillTexts が true のときだけ条件の入力欄を上書きする (ポーリング中に編集内容を消さないため)
 function renderAutopilot(st, fillTexts) {
-  $('autopilot-section').hidden = !st.available;
+  for (const el of document.querySelectorAll('[data-autopilot-only]')) el.hidden = !st.available;
   if (!st.available) return;
-  autopilotSettings = st.settings;
-  const on = st.settings.enabled;
-  $('autopilot-state').textContent = st.running ? '動作中'
-    : on ? '停止中 (Claude の接続設定が見つかりません)' : '停止中';
-  $('autopilot-on').classList.toggle('active', on);
-  $('autopilot-off').classList.toggle('active', !on);
-  document.querySelectorAll('[data-autopilot-opt]').forEach(btn => {
-    btn.classList.toggle('active', !!st.settings[btn.dataset.autopilotOpt] === (btn.dataset.value === 'on'));
-  });
-  if (st.lastError && !$('autopilot-error').classList.contains('autopilot-notice')) {
-    showAutopilotError(`直近のエラー: ${st.lastError}`);
+
+  $('autopilot-enabled').checked = st.settings.enabled;
+  for (const el of document.querySelectorAll('[data-autopilot-opt]')) {
+    el.checked = !!st.settings[el.dataset.autopilotOpt];
   }
-  if (fillTexts) {
-    $('autopilot-approve').value = st.texts.approve || '';
-    $('autopilot-deny').value = st.texts.deny || '';
-  }
+  showAutopilotError(autopilotRequestError
+    || (st.settings.enabled && !st.judge ? 'ON ですが、Claude の接続設定が見つからないため動いていません。' : '')
+    || (st.lastError ? `直近のエラー: ${st.lastError}` : ''));
+
+  autopilotSavedTexts = { approve: st.texts.approve || '', deny: st.texts.deny || '' };
+  if (fillTexts) fillAutopilotTexts();
+  updateAutopilotSave();
+
+  const latest = st.events[0];
+  $('autopilot-latest').textContent = latest
+    ? `${AUTOPILOT_ACTION_LABELS[latest.action] || latest.action} ${formatAutopilotTime(latest.time)}`
+    : 'なし';
+  renderAutopilotEvents(st.events);
+}
+
+function renderAutopilotEvents(events) {
+  // 中身が変わっていなければ描き直さない (開いた行やスクロール位置を保つ)
+  const key = JSON.stringify(events);
+  if (key === autopilotEventsKey) return;
+  autopilotEventsKey = key;
+
+  $('autopilot-events-empty').hidden = events.length > 0;
   const list = $('autopilot-events');
   list.replaceChildren();
-  if (!st.events.length) {
-    const li = document.createElement('li');
-    li.className = 'settings-hint';
-    li.textContent = 'まだ判断していません';
-    list.appendChild(li);
-  }
-  for (const ev of st.events) {
-    const li = document.createElement('li');
-    li.className = 'autopilot-event';
-    const head = document.createElement('div');
-    head.className = 'autopilot-event-head';
+  for (const ev of events) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'autopilot-event';
+    row.setAttribute('aria-expanded', 'false');
+    row.addEventListener('click', () => {
+      row.setAttribute('aria-expanded', row.getAttribute('aria-expanded') === 'true' ? 'false' : 'true');
+    });
+
+    const title = document.createElement('div');
+    title.className = 'autopilot-event-title';
+    title.textContent = ev.title;
+
+    const meta = document.createElement('div');
+    meta.className = 'autopilot-event-meta';
     const action = document.createElement('span');
     action.className = 'autopilot-event-action';
     action.dataset.action = ev.action;
     action.textContent = AUTOPILOT_ACTION_LABELS[ev.action] || ev.action;
     const time = document.createElement('span');
     time.textContent = formatAutopilotTime(ev.time);
-    const title = document.createElement('span');
-    title.textContent = ev.title;
-    head.append(action, time, title);
+    meta.append(action, time);
+
     const reason = document.createElement('div');
+    reason.className = 'autopilot-event-reason';
     reason.textContent = ev.reason;
-    li.append(head, reason);
+
+    row.append(title, meta, reason);
+    const li = document.createElement('li');
+    li.appendChild(row);
     list.appendChild(li);
   }
 }
 
 function formatAutopilotTime(s) {
-  const d = new Date(s.replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));
+  const d = new Date(s);
   if (isNaN(d)) return s;
   return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
 function showAutopilotError(msg) {
   const el = $('autopilot-error');
-  el.classList.remove('autopilot-notice');
   el.textContent = msg;
   el.hidden = !msg;
 }
 
-// 保存完了などの一時的なお知らせ。エラー欄を流用し、数秒で消す
-function showAutopilotNotice(msg) {
-  const el = $('autopilot-error');
-  el.classList.add('autopilot-notice');
-  el.textContent = msg;
-  el.hidden = false;
-  setTimeout(() => { if (el.textContent === msg) el.hidden = true; }, 3000);
-}
-
-async function autopilotRequest(path, options, doneMsg) {
-  if (autopilotBusy) return;
-  autopilotBusy = true;
-  showAutopilotError('');
+// 保存して、返ってきた状態で画面を更新する。失敗したらサーバーの状態に戻す (スイッチが嘘をつかないように)。
+async function autopilotRequest(path, body) {
+  autopilotPending++;
   try {
-    renderAutopilot(await apiFetch(path, options), false);
-    if (doneMsg) showAutopilotNotice(doneMsg);
+    const st = await apiFetch(path, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    autopilotRequestError = '';
+    renderAutopilot(st, false);
+    return true;
   } catch (e) {
-    showAutopilotError(`失敗しました (${e.message})`);
+    autopilotRequestError = `保存できませんでした (${e.message})`;
+    showAutopilotError(autopilotRequestError);
+    apiFetch('/api/autopilot').then(st => renderAutopilot(st, false)).catch(() => {});
+    return false;
   } finally {
-    autopilotBusy = false;
+    autopilotPending--;
   }
 }
 
-function saveAutopilotTexts() {
-  autopilotRequest('/api/autopilot/texts', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      approve: $('autopilot-approve').value,
-      deny: $('autopilot-deny').value,
-    }),
-  }, '保存しました');
+function saveAutopilotSettings() {
+  const body = { enabled: $('autopilot-enabled').checked };
+  for (const el of document.querySelectorAll('[data-autopilot-opt]')) body[el.dataset.autopilotOpt] = el.checked;
+  autopilotRequest('/api/autopilot/settings', body);
 }
 
-function saveAutopilotSettings(patch) {
-  if (!autopilotSettings) return;
-  autopilotRequest('/api/autopilot/settings', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...autopilotSettings, ...patch }),
+// ----- 判断の条件 -----
+function fillAutopilotTexts() {
+  $('autopilot-approve').value = autopilotSavedTexts.approve;
+  $('autopilot-deny').value = autopilotSavedTexts.deny;
+}
+
+function autopilotTextsDirty() {
+  return $('autopilot-approve').value !== autopilotSavedTexts.approve
+    || $('autopilot-deny').value !== autopilotSavedTexts.deny;
+}
+
+// 保存ボタンは変更があるときだけ押せる。保存直後は「保存済み」と出して完了を伝える。
+function updateAutopilotSave(justSaved) {
+  const btn = $('autopilot-save');
+  const dirty = autopilotTextsDirty();
+  btn.disabled = !dirty;
+  if (dirty) btn.textContent = '保存';
+  else if (justSaved) btn.textContent = '保存済み';
+}
+
+async function saveAutopilotTexts() {
+  $('autopilot-save').disabled = true;
+  const ok = await autopilotRequest('/api/autopilot/texts', {
+    approve: $('autopilot-approve').value,
+    deny: $('autopilot-deny').value,
   });
+  const err = $('autopilot-rules-error');
+  err.textContent = ok ? '' : autopilotRequestError;
+  err.hidden = ok;
+  updateAutopilotSave(ok);
+}
+
+// 保存していない変更があれば、戻る前に破棄してよいか確かめる
+async function leaveAutopilotRules() {
+  if (autopilotTextsDirty()) {
+    if (!await showModal({ message: '保存していない変更を破棄しますか？', okLabel: '破棄', okDanger: true })) return;
+    fillAutopilotTexts();
+    updateAutopilotSave();
+  }
+  hideSettingsPages();
 }
 
 function initAutopilot() {
-  $('autopilot-on').addEventListener('click', () => saveAutopilotSettings({ enabled: true }));
-  $('autopilot-off').addEventListener('click', () => saveAutopilotSettings({ enabled: false }));
-  document.querySelectorAll('[data-autopilot-opt]').forEach(btn => {
-    btn.addEventListener('click', () => saveAutopilotSettings({ [btn.dataset.autopilotOpt]: btn.dataset.value === 'on' }));
-  });
+  $('autopilot-enabled').addEventListener('change', saveAutopilotSettings);
+  for (const el of document.querySelectorAll('[data-autopilot-opt]')) {
+    el.addEventListener('change', saveAutopilotSettings);
+  }
+  $('autopilot-approve').addEventListener('input', () => updateAutopilotSave());
+  $('autopilot-deny').addEventListener('input', () => updateAutopilotSave());
   $('autopilot-save').addEventListener('click', saveAutopilotTexts);
-  // 設定画面を開いている間だけ、状態と判断ログを更新する
+  $('autopilot-rules-back').addEventListener('click', leaveAutopilotRules);
+  // 設定画面 (下の階層のページを含む) を開いている間だけ、状態と判断ログを更新する
   setInterval(() => {
-    if (!$('view-settings').classList.contains('active') || autopilotBusy) return;
-    apiFetch('/api/autopilot').then(st => renderAutopilot(st, false)).catch(() => {});
+    if (!$('view-settings').classList.contains('active') || autopilotPending) return;
+    apiFetch('/api/autopilot').then(st => { if (!autopilotPending) renderAutopilot(st, false); }).catch(() => {});
   }, AUTOPILOT_POLL_MS);
 }

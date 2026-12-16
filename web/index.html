@@ -11,7 +11,7 @@
   <meta name="theme-color" content="#1a1a2e">
   <link rel="icon" type="image/png" href="icon-192.png">
   <link rel="stylesheet" href="vendor/xterm/xterm.css">
-  <link rel="stylesheet" href="style.css?v=49">
+  <link rel="stylesheet" href="style.css?v=50">
 </head>
 <body>
 
@@ -112,122 +112,178 @@
   </div>
 
   <!-- ===== 画面3: 設定 ===== -->
+  <!-- iOS の設定アプリと同じ構成にしている: 行は角丸のグループにまとめ、説明はグループの下に置き、
+       込み入った編集や長い一覧は 1 階層下のページ (.settings-subview) に分ける。 -->
   <div id="view-settings" class="view">
-    <header class="header">
-      <button id="btn-settings-back" class="btn-back" aria-label="戻る">&#8592;</button>
-      <span class="settings-header-title">設定</span>
-      <span style="min-width:48px"></span>
+    <header class="header settings-header">
+      <button type="button" id="btn-settings-back" class="btn-back" aria-label="戻る">&#8592;</button>
+      <h1 class="settings-header-title">設定</h1>
+      <span></span>
     </header>
     <div class="settings-body">
-      <div class="settings-section">
-        <div class="settings-section-title">テーマ</div>
-        <div class="settings-row">
-          <span class="settings-row-label">カラーテーマ</span>
-          <div class="theme-switch">
-            <button type="button" class="theme-switch-btn" data-theme-value="dark">ダーク</button>
-            <button type="button" class="theme-switch-btn" data-theme-value="pastel">パステル</button>
-          </div>
+      <section class="settings-section" data-autopilot-only hidden>
+        <h2 class="settings-section-title">Autopilot</h2>
+        <div class="settings-group">
+          <label class="settings-row">
+            <span>Autopilot</span>
+            <input type="checkbox" role="switch" id="autopilot-enabled" class="switch">
+          </label>
+          <button type="button" class="settings-row settings-row-nav" data-settings-page="view-autopilot-rules">
+            <span>判断の条件</span>
+          </button>
+          <button type="button" class="settings-row settings-row-nav" data-settings-page="view-autopilot-log">
+            <span>最近の判断</span>
+            <span id="autopilot-latest" class="settings-value"></span>
+          </button>
         </div>
-      </div>
-      <div class="settings-section">
-        <div class="settings-section-title">通知</div>
-        <p class="settings-hint">確認待ちや autopilot の判断をこの端末に通知します。iPhone は Safari の「ホーム画面に追加」から開いた tmuxui でのみ許可できます。</p>
-        <div class="settings-row">
-          <span class="settings-row-label">この端末: <span id="push-state">—</span></span>
-          <div class="theme-switch">
-            <button type="button" id="push-on" class="theme-switch-btn">ON</button>
-            <button type="button" id="push-off" class="theme-switch-btn">OFF</button>
-          </div>
+        <p class="settings-footer">herdr で確認待ちになったエージェントに、条件に沿って代わりに答えます。条件に当てはまらない確認は、本人の操作を待ちます。</p>
+        <p id="autopilot-error" class="settings-footer settings-error" hidden></p>
+      </section>
+
+      <section class="settings-section">
+        <h2 class="settings-section-title">通知</h2>
+        <div class="settings-group">
+          <label class="settings-row">
+            <span>この端末に通知</span>
+            <input type="checkbox" role="switch" id="push-enabled" class="switch">
+          </label>
+          <button type="button" id="push-test" class="settings-row settings-row-action">テスト通知を送る</button>
         </div>
-        <p id="push-error" class="settings-error" hidden></p>
-        <div class="modal-buttons">
-          <button type="button" id="push-test" class="modal-btn modal-btn-cancel">テスト通知を送る</button>
+        <p class="settings-footer">iPhone は、Safari の「ホーム画面に追加」から開いた tmuxui でのみ通知を許可できます。</p>
+        <p id="push-error" class="settings-footer settings-error" hidden></p>
+      </section>
+
+      <section class="settings-section" data-autopilot-only hidden>
+        <h2 class="settings-section-title">通知する内容</h2>
+        <div class="settings-group">
+          <label class="settings-row">
+            <span>Autopilot が承認・却下したとき</span>
+            <input type="checkbox" role="switch" class="switch" data-autopilot-opt="notifyDecisions">
+          </label>
+          <label class="settings-row">
+            <span>Autopilot が OFF の間の確認待ち</span>
+            <input type="checkbox" role="switch" class="switch" data-autopilot-opt="notifyBlocked">
+          </label>
         </div>
-      </div>
-      <div class="settings-section" id="autopilot-section" hidden>
-        <div class="settings-section-title">Autopilot</div>
-        <p class="settings-hint">herdr 上で確認待ちになったエージェントに、下の条件で代わりに答えます。判断には Claude を使います (Claude Code の接続設定をそのまま使います)。</p>
-        <div class="settings-row">
-          <span class="settings-row-label">状態: <span id="autopilot-state">—</span></span>
-          <div class="theme-switch">
-            <button type="button" id="autopilot-on" class="theme-switch-btn">ON</button>
-            <button type="button" id="autopilot-off" class="theme-switch-btn">OFF</button>
-          </div>
-        </div>
-        <div class="settings-row">
-          <span class="settings-row-label">承認・却下したときも通知</span>
-          <div class="theme-switch">
-            <button type="button" class="theme-switch-btn" data-autopilot-opt="notifyDecisions" data-value="on">ON</button>
-            <button type="button" class="theme-switch-btn" data-autopilot-opt="notifyDecisions" data-value="off">OFF</button>
-          </div>
-        </div>
-        <div class="settings-row">
-          <span class="settings-row-label">OFF の間の確認待ちを通知</span>
-          <div class="theme-switch">
-            <button type="button" class="theme-switch-btn" data-autopilot-opt="notifyBlocked" data-value="on">ON</button>
-            <button type="button" class="theme-switch-btn" data-autopilot-opt="notifyBlocked" data-value="off">OFF</button>
-          </div>
-        </div>
-        <p class="settings-hint">判断できなかった確認とエラーは常に通知します。</p>
-        <p id="autopilot-error" class="settings-error" hidden></p>
-        <label class="autopilot-label" for="autopilot-approve">承認する条件</label>
-        <textarea id="autopilot-approve" class="autopilot-textarea" rows="6"></textarea>
-        <label class="autopilot-label" for="autopilot-deny">却下する条件</label>
-        <textarea id="autopilot-deny" class="autopilot-textarea" rows="3" placeholder="例: main への force push は却下する"></textarea>
-        <p class="settings-hint">どちらにも当たらない・判断できない確認は何もせず、本人の操作を待ちます。</p>
-        <div class="modal-buttons">
-          <button type="button" id="autopilot-save" class="modal-btn modal-btn-ok">条件を保存</button>
-        </div>
-        <div class="settings-subsection">
-          <div class="settings-subsection-title">最近の判断</div>
-          <ul id="autopilot-events" class="autopilot-events"></ul>
-        </div>
-      </div>
-      <div class="settings-section">
-        <div class="settings-section-title">アップデート</div>
-        <div class="settings-row">
-          <span class="settings-row-label">現在のバージョン</span>
-          <span id="update-current" class="settings-value">—</span>
-        </div>
-        <div class="settings-row">
-          <span class="settings-row-label">最新バージョン</span>
-          <span id="update-latest" class="settings-value">—</span>
-        </div>
-        <div class="settings-row">
-          <span class="settings-row-label">最終チェック</span>
-          <span id="update-last-checked" class="settings-value">—</span>
-        </div>
-        <div class="settings-row">
-          <span class="settings-row-label">自動チェック</span>
-          <div class="theme-switch">
-            <button type="button" id="update-auto-on" class="theme-switch-btn" data-auto-value="on">ON</button>
-            <button type="button" id="update-auto-off" class="theme-switch-btn" data-auto-value="off">OFF</button>
-          </div>
-        </div>
-        <div class="settings-row">
-          <span class="settings-row-label">チェック間隔(時間)</span>
-          <input type="number" id="update-interval-hours" class="modal-input" style="width:80px;text-align:right;margin-bottom:0" min="1" max="168" value="24">
-        </div>
-        <p id="update-error" class="settings-error" hidden></p>
-        <div class="modal-buttons">
-          <button type="button" id="update-check-btn" class="modal-btn modal-btn-cancel">アップデートを確認</button>
-          <button type="button" id="update-apply-btn" class="modal-btn modal-btn-ok" disabled>今すぐアップデート</button>
-        </div>
-        <div class="settings-subsection">
-          <div class="settings-subsection-title">バージョンを指定して切替</div>
+        <p class="settings-footer">Autopilot が判断できなかった確認とエラーは、常に通知します。</p>
+      </section>
+
+      <section class="settings-section">
+        <h2 class="settings-section-title">外観</h2>
+        <div class="settings-group">
           <div class="settings-row">
-            <span class="settings-row-label">バージョン</span>
-            <select id="update-version-select" class="modal-input" style="max-width: 200px;">
+            <span>テーマ</span>
+            <div class="segmented" role="group" aria-label="テーマ">
+              <button type="button" data-theme-value="dark">ダーク</button>
+              <button type="button" data-theme-value="pastel">パステル</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <h2 class="settings-section-title">アップデート</h2>
+        <div class="settings-group">
+          <div class="settings-row">
+            <span>現在のバージョン</span>
+            <span id="update-current" class="settings-value">—</span>
+          </div>
+          <div class="settings-row">
+            <span>最新バージョン</span>
+            <span id="update-latest" class="settings-value">—</span>
+          </div>
+          <div class="settings-row">
+            <span>最終チェック</span>
+            <span id="update-last-checked" class="settings-value">—</span>
+          </div>
+          <button type="button" id="update-check-btn" class="settings-row settings-row-action">アップデートを確認</button>
+          <button type="button" id="update-apply-btn" class="settings-row settings-row-action" disabled>今すぐアップデート</button>
+        </div>
+        <p class="settings-footer settings-error update-error" hidden></p>
+      </section>
+
+      <section class="settings-section">
+        <div class="settings-group">
+          <label class="settings-row">
+            <span>自動チェック</span>
+            <input type="checkbox" role="switch" id="update-auto" class="switch">
+          </label>
+          <label class="settings-row">
+            <span>チェック間隔</span>
+            <span class="settings-field"><input type="number" id="update-interval-hours" inputmode="numeric" min="1" max="168" value="24">時間</span>
+          </label>
+          <button type="button" class="settings-row settings-row-nav" data-settings-page="view-update-version">
+            <span>バージョンを指定して切替</span>
+          </button>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- ===== 設定 > 判断の条件 ===== -->
+  <div id="view-autopilot-rules" class="view settings-subview">
+    <header class="header settings-header">
+      <button type="button" id="autopilot-rules-back" class="btn-back" aria-label="設定に戻る">&#8592;</button>
+      <h1 class="settings-header-title">判断の条件</h1>
+      <button type="button" id="autopilot-save" class="header-action" disabled>保存</button>
+    </header>
+    <div class="settings-body">
+      <section class="settings-section">
+        <h2 class="settings-section-title"><label for="autopilot-approve">承認する条件</label></h2>
+        <div class="settings-group">
+          <textarea id="autopilot-approve" class="settings-textarea" rows="10"></textarea>
+        </div>
+      </section>
+      <section class="settings-section">
+        <h2 class="settings-section-title"><label for="autopilot-deny">却下する条件</label></h2>
+        <div class="settings-group">
+          <textarea id="autopilot-deny" class="settings-textarea" rows="4" placeholder="例: main への force push は却下する"></textarea>
+        </div>
+        <p class="settings-footer">どちらの条件にも当てはまらない確認や、判断できない確認には何もせず、本人の操作を待ちます。</p>
+        <p id="autopilot-rules-error" class="settings-footer settings-error" hidden></p>
+      </section>
+    </div>
+  </div>
+
+  <!-- ===== 設定 > 最近の判断 ===== -->
+  <div id="view-autopilot-log" class="view settings-subview">
+    <header class="header settings-header">
+      <button type="button" class="btn-back" data-settings-back aria-label="設定に戻る">&#8592;</button>
+      <h1 class="settings-header-title">最近の判断</h1>
+      <span></span>
+    </header>
+    <div class="settings-body">
+      <ul id="autopilot-events" class="settings-group"></ul>
+      <p id="autopilot-events-empty" class="settings-footer" hidden>まだ判断していません。</p>
+    </div>
+  </div>
+
+  <!-- ===== 設定 > バージョンを指定して切替 ===== -->
+  <div id="view-update-version" class="view settings-subview">
+    <header class="header settings-header">
+      <button type="button" class="btn-back" data-settings-back aria-label="設定に戻る">&#8592;</button>
+      <h1 class="settings-header-title">バージョンを指定</h1>
+      <span></span>
+    </header>
+    <div class="settings-body">
+      <section class="settings-section">
+        <div class="settings-group">
+          <label class="settings-row">
+            <span>バージョン</span>
+            <select id="update-version-select" class="settings-select">
               <option value="">読み込み中…</option>
             </select>
-          </div>
-          <p class="settings-hint">切替時は自動アップデートを OFF にします。</p>
-          <div class="modal-buttons">
-            <button type="button" id="update-version-refresh-btn" class="modal-btn modal-btn-cancel">一覧を更新</button>
-            <button type="button" id="update-version-apply-btn" class="modal-btn modal-btn-ok" disabled>このバージョンに切替</button>
-          </div>
+          </label>
+          <button type="button" id="update-version-apply-btn" class="settings-row settings-row-action" disabled>このバージョンに切替</button>
         </div>
-      </div>
+        <p class="settings-footer">切り替えると、自動チェックは OFF になります。</p>
+        <p class="settings-footer settings-error update-error" hidden></p>
+      </section>
+      <section class="settings-section">
+        <div class="settings-group">
+          <button type="button" id="update-version-refresh-btn" class="settings-row settings-row-action">一覧を更新</button>
+        </div>
+      </section>
     </div>
   </div>
 
@@ -419,9 +475,9 @@
   <script src="features/sessions.js?v=9"></script>
   <script src="features/webterm.js?v=36"></script>
   <script src="features/input-bar.js?v=2"></script>
-  <script src="features/settings.js?v=4"></script>
-  <script src="features/push.js?v=1"></script>
-  <script src="features/autopilot.js?v=2"></script>
+  <script src="features/settings.js?v=5"></script>
+  <script src="features/push.js?v=2"></script>
+  <script src="features/autopilot.js?v=3"></script>
   <script src="features/filer.js?v=4"></script>
   <script src="features/snippet.js?v=1"></script>
   <script src="features/text-view.js?v=2"></script>
