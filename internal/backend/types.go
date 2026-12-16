@@ -97,9 +97,13 @@ type Session struct {
 	DisplayName string `json:"display_name,omitempty"`
 	// AgentStatus はherdrのworkspace.list由来のセッション単位の集約状態(herdrバックエンドのみ設定)。
 	AgentStatus string `json:"agent_status,omitempty"`
-	// WorktreeLabel はherdrのworktree情報から組み立てた表示用ラベル(例: "repo · branch")。
-	WorktreeLabel string   `json:"worktree_label,omitempty"`
-	Windows       []Window `json:"windows"`
+	// RepoKey/RepoName/LinkedWorktree はherdrのworktree情報(herdrバックエンドのみ設定)。
+	// 同じRepoKeyを持つセッションは同一リポジトリの本体チェックアウトとそのworktree群で、
+	// フロントエンドはRepoKeyでまとめて表示する(RepoNameは同名リポジトリがありうるためキーにしない)。
+	RepoKey        string   `json:"repo_key,omitempty"`
+	RepoName       string   `json:"repo_name,omitempty"`
+	LinkedWorktree bool     `json:"linked_worktree,omitempty"`
+	Windows        []Window `json:"windows"`
 }
 
 type PaneContent struct {

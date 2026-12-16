@@ -95,8 +95,6 @@
 [data-theme="pastel"] .drawer-item-close:active,
 [data-theme="pastel"] .btn-card-menu:active { background: rgba(0,0,0,0.06); }
 
-[data-theme="pastel"] .pane-tab:active { background: rgba(0,0,0,0.04); }
-
 [data-theme="pastel"] .btn-cursor:active { background: rgba(0,0,0,0.08); }
 
 [data-theme="pastel"] .btn-send {
@@ -307,7 +305,7 @@ button, input, textarea {
 .session-list {
   flex: 1;
   overflow-y: auto;
-  padding: 16px 12px;
+  padding: 10px 12px;
   padding-left:   calc(12px + var(--safe-left));
   padding-right:  calc(12px + var(--safe-right));
   padding-bottom: calc(16px + var(--safe-bottom));
@@ -387,222 +385,259 @@ button, input, textarea {
 
 .top-tab-btn.active { color: var(--text); }
 
-/* ===== Space Card (herdr worktree / tmuxセッション単位) ===== */
-@keyframes card-enter {
-  from { opacity: 0; transform: translateY(8px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-
-.space-card {
-  background: var(--material-thick-bg);
-  -webkit-backdrop-filter: var(--material-blur);
-  backdrop-filter: var(--material-blur);
-  border: 1px solid var(--separator);
-  border-radius: var(--radius-xl);
-  padding: 20px;
-  margin-bottom: 16px;
-  animation: card-enter var(--transition) both;
-  transition: background var(--transition), backdrop-filter var(--transition);
-}
-
-/* hoverはネストしたTab/Paneへのポインタでも常にこの祖先要素で発火するため、
-   scaleで全体を動かすとカードが重なって見える。tint(背景の明るさ)のみ変える */
-.space-card:hover {
-  background: color-mix(in srgb, var(--text) 4%, var(--material-thick-bg));
-  -webkit-backdrop-filter: var(--material-blur-strong);
-  backdrop-filter: var(--material-blur-strong);
-}
-
-.space-card--pinned { border-color: color-mix(in srgb, var(--accent) 45%, var(--separator)); }
-
-.space-card--blocked {
-  border-color: color-mix(in srgb, var(--tint-blocked) 45%, var(--separator));
-}
-
-.space-card-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.space-card-title {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  flex: 1;
-}
-
-.space-card-name {
-  font-family: var(--font-display);
-  font-size: 17px;
-  font-weight: 700;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-
-.space-pin-icon {
-  font-size: 12px;
-  margin-left: 6px;
+/* ===== 一覧: 状態セル =====
+   タブ(またはworkspace)1つ = 1セル。色は状態だけを表す:
+   枠のみ=エージェントなし / 灰=待機 / 青=作業中 / 緑=完了 / 赤=要対応 */
+.cell {
+  display: block;
+  width: 5px;
+  height: 14px;
+  border-radius: 1.5px;
+  box-shadow: inset 0 0 0 1px var(--muted-2);
   flex-shrink: 0;
 }
 
-.space-blocked-badge {
-  display: inline-flex;
+.cell--idle    { background: var(--muted-2); box-shadow: none; }
+.cell--working { background: var(--tint-working); box-shadow: none; }
+.cell--done    { background: var(--tint-done); box-shadow: none; }
+.cell--blocked { background: var(--tint-blocked); box-shadow: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* 動いているのは作業中だけ。要対応は色と行左端の線で示し、点滅させない */
+  .cell--working { animation: cell-working 1.8s ease-in-out infinite; }
+}
+
+@keyframes cell-working {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.6; }
+}
+
+.rail {
+  display: flex;
   align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.rail-more,
+.ws-count,
+.space-count {
+  font-family: var(--font-mono);
   font-size: 11px;
-  font-weight: 700;
-  color: var(--tint-blocked);
-  background: var(--tint-blocked-bg);
-  border: 1px solid color-mix(in srgb, var(--tint-blocked) 40%, transparent);
-  padding: 3px 8px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.rail-more { margin-left: 3px; }
+
+/* ===== 一覧: 状態での絞り込み ===== */
+.status-filter {
+  display: flex;
+  gap: 8px;
+  padding-bottom: 10px;
+}
+
+.status-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 0 12px;
+  background: none;
+  border: 1px solid var(--separator-strong);
   border-radius: var(--radius-sm);
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-
-.space-card-worktree {
-  font-family: var(--font-mono);
-  font-size: 12px;
   color: var(--muted);
-  margin-top: 4px;
-  margin-left: 15px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.space-card-tabs {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: 16px;
-}
-
-/* ===== Tab Card (window単位、常時開示) ===== */
-.tab-card {
-  position: relative;
-  background: var(--material-thin-bg);
-  border: 1px solid var(--separator);
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  cursor: pointer;
-}
-
-.tab-card--blocked {
-  border-color: color-mix(in srgb, var(--tint-blocked) 35%, var(--separator));
-}
-
-.tab-card--blocked::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  bottom: 0;
-  width: 4px;
-  background: var(--tint-blocked);
-}
-
-.tab-card-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--separator);
-  transition: background 0.15s;
-}
-
-.tab-card-header:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
-.tab-card-header:active { background: color-mix(in srgb, var(--text) 8%, transparent); }
-
-.tab-card-title {
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: 13px;
-  font-weight: 600;
+  cursor: pointer;
+}
+
+.status-chip b {
+  font-family: var(--font-mono);
+  font-weight: 700;
   color: var(--text);
+}
+
+.status-chip .cell { height: 12px; animation: none; }
+
+.status-chip[aria-pressed="true"] { color: var(--text); }
+.status-chip--blocked[aria-pressed="true"] { border-color: var(--tint-blocked); background: color-mix(in srgb, var(--tint-blocked) 14%, transparent); }
+.status-chip--working[aria-pressed="true"] { border-color: var(--tint-working); background: color-mix(in srgb, var(--tint-working) 14%, transparent); }
+.status-chip--done[aria-pressed="true"]    { border-color: var(--tint-done);    background: color-mix(in srgb, var(--tint-done) 14%, transparent); }
+
+/* ===== 一覧: リポジトリのグループ(本体 + worktree) ===== */
+.space { border-top: 1px solid var(--separator); }
+
+.space-head {
+  display: flex;
+  align-items: center;
+}
+
+.space-toggle {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tab-card-sub {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--muted-2);
-  flex-shrink: 0;
-}
-
-.tab-card-warn {
-  color: var(--tint-blocked);
-  font-size: 12px;
-  flex-shrink: 0;
-}
-
-.tab-card-meta {
-  font-size: 11px;
-  color: var(--muted-2);
-  flex-shrink: 0;
-}
-
-.tab-card-body {
-  display: flex;
-  flex-direction: column;
-}
-
-/* ===== Pane Row ===== */
-.pane-row {
-  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 14px;
+  min-height: 44px;
+  padding: 0 0 0 2px;
+  background: none;
+  border: none;
+  color: var(--muted);
   cursor: pointer;
-  transition: background 0.15s;
+  text-align: left;
 }
 
-.pane-row + .pane-row { border-top: 1px solid var(--separator); }
-.pane-row:hover  { background: color-mix(in srgb, var(--text) 6%, transparent); }
-.pane-row:active { background: color-mix(in srgb, var(--text) 8%, transparent); }
-
-.pane-row--blocked {
-  background: var(--tint-blocked-bg);
+.space-caret {
+  width: 0;
+  height: 0;
+  border-left: 5px solid currentColor;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  flex-shrink: 0;
+  transition: transform 0.15s;
 }
 
-.pane-row--blocked:hover,
-.pane-row--blocked:active {
-  background: color-mix(in srgb, var(--tint-blocked) 20%, var(--tint-blocked-bg));
-}
+.space-toggle[aria-expanded="true"] .space-caret { transform: rotate(90deg); }
 
-.pane-row--blocked::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  bottom: 0;
-  width: 3px;
-  background: var(--tint-blocked);
-}
-
-.pane-row-cmd {
+.space-name {
   font-family: var(--font-mono);
   font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
   color: var(--text);
-  flex: 1;
-  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
 }
 
-.pane-row-status {
-  font-size: 11px;
+.space-toggle .rail { margin-left: auto; }
+
+.space-add {
+  min-width: 44px;
+  min-height: 44px;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
   color: var(--muted);
+  font-size: 17px;
+  cursor: pointer;
   flex-shrink: 0;
 }
+
+/* 縦線が「このリポジトリの中」を示す。要対応の行は線ごと赤くなる */
+.space-body {
+  margin-left: 4px;
+  border-left: 1px solid var(--separator-strong);
+}
+
+.space-body .ws-open { padding-left: 16px; }
+
+/* ===== 一覧: workspace / セッションの行 ===== */
+.ws-row {
+  display: flex;
+  align-items: center;
+  border-top: 1px solid var(--separator);
+}
+
+.session-list > .ws-row:first-child,
+.session-list > .space:first-child,
+.status-filter + .ws-row,
+.status-filter + .space { border-top: none; }
+
+.ws-row--blocked { box-shadow: inset 2px 0 0 var(--tint-blocked); }
+
+.ws-open {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "name meter" "sub meter";
+  column-gap: 12px;
+  row-gap: 2px;
+  align-items: center;
+  align-content: center;
+  min-height: 54px;
+  padding: 8px 0 8px 12px;
+  background: none;
+  border: none;
+  color: var(--text);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ws-open .rail,
+.ws-open .ws-count { grid-area: meter; }
+
+.ws-name {
+  grid-area: name;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ws-name-text {
+  font-size: 15px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.ws-pin {
+  width: 11px;
+  height: 11px;
+  fill: var(--muted);
+  flex-shrink: 0;
+}
+
+.ws-sub {
+  grid-area: sub;
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ws-sub-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.ws-state { flex-shrink: 0; font-weight: 600; }
+.ws-state--blocked { color: var(--tint-blocked); }
+.ws-state--working { color: var(--tint-working); }
+.ws-state--done    { color: var(--tint-done); }
+
+/* 明るい背景では原色のままだと文字として読みにくいので暗くする */
+[data-theme="pastel"] .ws-state--blocked { color: color-mix(in srgb, var(--tint-blocked) 70%, #000); }
+[data-theme="pastel"] .ws-state--working { color: color-mix(in srgb, var(--tint-working) 70%, #000); }
+[data-theme="pastel"] .ws-state--done    { color: color-mix(in srgb, var(--tint-done) 55%, #000); }
+
+.ws-open:active,
+.space-toggle:active,
+.space-add:active,
+.status-chip:active { background-color: color-mix(in srgb, var(--text) 7%, transparent); }
+
+.ws-open:focus-visible,
+.space-toggle:focus-visible,
+.space-add:focus-visible,
+.status-chip:focus-visible,
+.detail-title:focus-visible,
+.pane-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* 前回の画面へ戻すまでの間、一覧を一瞬見せてから切り替わるのを避ける */
+.view.is-restoring .session-list { visibility: hidden; }
 
 /* ===== Agent Dot (herdr agent_status) ===== */
 @keyframes agent-dot-pulse {
@@ -627,8 +662,8 @@ button, input, textarea {
 
 .agent-dot--working { background: var(--tint-working); }
 
-.agent-dot--idle,
-.agent-dot--done { background: var(--tint-idle); }
+.agent-dot--idle { background: var(--tint-idle); }
+.agent-dot--done { background: var(--tint-done); }
 
 .empty-state {
   text-align: center;
@@ -656,16 +691,50 @@ button, input, textarea {
 
 .btn-back:active { background: rgba(255,255,255,0.08); }
 
-.session-title {
+/* タップでタブの一覧(名前変更・追加・削除)を開く */
+.detail-title {
   flex: 1;
-  font-size: 16px;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 4px;
+  background: none;
+  border: none;
+  color: var(--text);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.detail-title-name {
+  font-size: 15px;
   font-weight: 600;
-  text-align: center;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text);
+  min-width: 0;
 }
+
+.detail-title-repo {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.detail-title::after {
+  content: "";
+  align-self: center;
+  border-top: 5px solid var(--muted);
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  flex-shrink: 0;
+}
+
+.detail-title:active { opacity: 0.7; }
 
 .btn-icon {
   display: flex;
@@ -701,24 +770,47 @@ button, input, textarea {
 
 .pane-tab {
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
   min-height: 44px;
-  padding: 10px 16px;
+  padding: 0 14px;
   background: none;
   border: none;
-  border-bottom: 3px solid transparent;
+  border-bottom: 2px solid transparent;
   color: var(--muted);
-  font-family: var(--mono);
-  font-size: 12px;
+  font-family: var(--font-ui);
+  font-size: 13px;
   cursor: pointer;
   white-space: nowrap;
   transition: color 0.15s, border-color 0.15s;
 }
 
-.pane-tab:active { background: rgba(255,255,255,0.05); }
+/* タブ名は端末タイトル由来で長くなりうる。帯に複数並ぶ幅で切る */
+.pane-tab-label {
+  max-width: min(44vw, 220px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pane-tab:active { background: color-mix(in srgb, var(--text) 6%, transparent); }
 
 .pane-tab.active {
-  color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
   border-bottom-color: var(--accent);
+}
+
+.pane-tab-add {
+  min-width: 44px;
+  justify-content: center;
+  font-size: 17px;
+}
+
+/* 2段目: 同じタブ内のペイン(複数あるときだけ表示)。中身はコマンド名なので等幅 */
+.pane-tabs--panes .pane-tab {
+  min-height: 36px;
+  font-family: var(--mono);
+  font-size: 12px;
 }
 
 /* ===== Pane Content ===== */
@@ -1583,24 +1675,6 @@ button, input, textarea {
 }
 
 
-/* ===== Breadcrumb ===== */
-.breadcrumb-session { font-size: 12px; color: var(--muted); }
-.breadcrumb-sep { font-size: 12px; color: var(--muted); margin: 0 4px; }
-
-.breadcrumb-window {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--text);
-  background: none;
-  border: none;
-  cursor: pointer;
-  font-family: var(--mono);
-  padding: 0;
-}
-
-.breadcrumb-window:active { opacity: 0.7; }
-
-/* ===== Window Sheet ===== */
 .window-sheet-item {
   display: block;
   width: 100%;

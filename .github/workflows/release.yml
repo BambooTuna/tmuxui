@@ -28,6 +28,9 @@ jobs:
         # pty模擬(script + tmux attach)に依存する2件はCI環境で不安定なため除外
         run: go test -skip 'TestSessionsWithRealClients|TestTmuxControlBackendResizeSkippedWithRealClient' ./...
 
+      - name: Test (web)
+        run: node --test test/web-model.test.mjs
+
       - name: Vet
         run: go vet ./...
 

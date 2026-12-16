@@ -38,5 +38,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
   connectWS();
   applyStoredPreferences();
-  loadSessions();
+  // 前回見ていた画面へ戻す。端末は表示時点のフォントで文字幅を測るため、同梱フォントの
+  // 読み込みを待ってから開く(待たないと桁数がずれる)。フォントが来なくても1.5秒で諦めて進む。
+  const fontReady = document.fonts && document.fonts.load
+    ? Promise.race([
+        document.fonts.load('12px "JetBrainsMono NF"').catch(() => {}),
+        new Promise(resolve => setTimeout(resolve, 1500)),
+      ])
+    : Promise.resolve();
+  Promise.all([loadSessions(), fontReady]).then(armRestoreView);
 });

@@ -11,7 +11,7 @@
   <meta name="theme-color" content="#1a1a2e">
   <link rel="icon" type="image/png" href="icon-192.png">
   <link rel="stylesheet" href="vendor/xterm/xterm.css">
-  <link rel="stylesheet" href="style.css?v=48">
+  <link rel="stylesheet" href="style.css?v=49">
 </head>
 <body>
 
@@ -38,11 +38,10 @@
   <div id="view-detail" class="view">
     <header class="header">
       <button id="btn-back" class="btn-back" aria-label="戻る">&#8592;</button>
-      <span class="session-title">
-        <span id="breadcrumb-session" class="breadcrumb-session"></span>
-        <span id="breadcrumb-sep" class="breadcrumb-sep">›</span>
-        <button id="breadcrumb-window" class="breadcrumb-window"></button>
-      </span>
+      <button type="button" id="detail-title" class="detail-title" aria-label="タブの一覧と管理">
+        <span id="breadcrumb-session" class="detail-title-name"></span>
+        <span id="breadcrumb-repo" class="detail-title-repo" hidden></span>
+      </button>
       <button id="btn-header-upload" class="btn-icon" aria-label="アップロード">&#8613;</button>
       <button id="btn-filer" class="btn-icon btn-filer" aria-label="ファイラー">&#9636;</button>
       <button id="btn-menu" class="btn-icon" aria-label="メニュー">&#9776;</button>
@@ -53,7 +52,8 @@
       <button id="btn-perm-dismiss" class="btn-perm-dismiss" aria-label="閉じる">&times;</button>
     </div>
 
-    <nav id="pane-tabs" class="pane-tabs"></nav>
+    <nav id="win-tabs" class="pane-tabs" aria-label="タブ"></nav>
+    <nav id="pane-tabs" class="pane-tabs pane-tabs--panes" aria-label="ペイン" hidden></nav>
 
     <!-- ===== ペインドロワー ===== -->
     <div id="drawer-overlay" hidden class="drawer-overlay"></div>
@@ -205,8 +205,8 @@
     <div class="sheet action-sheet">
       <div class="sheet-handle"></div>
       <button id="window-menu-rename" class="action-sheet-item">名前変更</button>
-      <button id="window-menu-add" class="action-sheet-item">新規Window</button>
-      <button id="window-menu-close" class="action-sheet-item action-sheet-danger">Windowを閉じる</button>
+      <button id="window-menu-add" class="action-sheet-item">タブを追加</button>
+      <button id="window-menu-close" class="action-sheet-item action-sheet-danger">タブを閉じる</button>
       <button id="window-menu-cancel" class="action-sheet-item action-sheet-cancel">キャンセル</button>
     </div>
   </div>
@@ -309,7 +309,7 @@
       <button id="card-menu-pin" class="action-sheet-item">ピン留め</button>
       <button id="card-menu-rename" class="action-sheet-item">名前変更</button>
       <button id="card-menu-add-tab" class="action-sheet-item">タブ追加</button>
-      <button id="card-menu-add-worktree" class="action-sheet-item">worktreeを生やす</button>
+      <button id="card-menu-add-worktree" class="action-sheet-item">worktree を追加</button>
       <button id="card-menu-delete" class="action-sheet-item action-sheet-danger">セッションを終了</button>
       <button id="card-menu-cancel" class="action-sheet-item action-sheet-cancel">キャンセル</button>
     </div>
@@ -349,7 +349,8 @@
   <script src="vendor/xterm/addon-clipboard.js"></script>
 
   <!-- core -->
-  <script src="core/state.js?v=1"></script>
+  <script src="core/state.js?v=2"></script>
+  <script src="core/model.js?v=1"></script>
   <script src="core/overlay.js?v=1"></script>
   <script src="core/prefs.js?v=1"></script>
 
@@ -361,7 +362,7 @@
   <script src="transport/ws.js?v=4"></script>
 
   <!-- features -->
-  <script src="features/sessions.js?v=8"></script>
+  <script src="features/sessions.js?v=9"></script>
   <script src="features/webterm.js?v=36"></script>
   <script src="features/input-bar.js?v=2"></script>
   <script src="features/settings.js?v=2"></script>
@@ -370,6 +371,6 @@
   <script src="features/text-view.js?v=2"></script>
 
   <!-- bootstrap -->
-  <script src="bootstrap.js?v=2"></script>
+  <script src="bootstrap.js?v=3"></script>
 </body>
 </html>

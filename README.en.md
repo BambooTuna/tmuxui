@@ -9,7 +9,7 @@ A mobile web UI for monitoring and controlling **tmux / [herdr](https://github.c
 
 |  |  |
 |:--:|:--:|
-| **Session list** (herdr / tmux tabs, agent state dot) | **Settings** (auto-update, version switch) |
+| **Session list** (worktrees grouped under their repo, tab states in one row) | **Settings** (auto-update, version switch) |
 | <img src="docs/screenshots/list.png" width="320"> | <img src="docs/screenshots/settings.png" width="320"> |
 | **Pane detail: system monitor** (btop rendered as-is via xterm.js) | **Pane detail: agent chat** (talk to Claude Code from the road) |
 | <img src="docs/screenshots/pane_detail.png" width="320"> | <img src="docs/screenshots/pane_chat.png" width="320"> |
@@ -121,7 +121,8 @@ tailscale serve --bg off
 ## Features
 
 - **tmux and herdr, one UI** — auto-detected on startup; switch between them with the top tabs.
-- **Live view** — sessions, windows and panes as a tree; herdr sessions also show an agent status dot (working / idle / blocked / done).
+- **Live view** — herdr workspaces are grouped by repository (main checkout plus its worktrees). One row per workspace, with one colored cell per tab showing the agent state (blocked / working / done / idle). Buttons at the top narrow the list to, say, only the tabs waiting on you.
+- **Picks up where you left off** — the tab you were viewing, the list scroll position and collapsed groups are saved on the device, so reopening the app returns to the same screen.
 - **xterm.js rendering** — full ANSI colour and scrollback; the buffer is copyable as plain text.
 - **Key input from the phone** — arrows / Enter / Ctrl+key / snippets, laid out for one-handed use.
 - **Snippets** — drop text files in `~/.config/tmuxui/snippets/` (any extension) and send them to a pane with one tap. Filenames become labels.

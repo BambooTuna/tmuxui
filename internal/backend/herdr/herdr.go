@@ -165,7 +165,10 @@ type herdrWorkspace struct {
 	Label       string `json:"label"`
 	Focused     bool   `json:"focused"`
 	// AgentStatus はworkspace内のagentの集約状態(idle/working/blocked/done/unknown、実機確認済み)。
-	AgentStatus string         `json:"agent_status"`
+	AgentStatus string `json:"agent_status"`
+	// ActiveTabID はそのworkspace内で最後に選ばれていたtab(workspaceごとに1つ)。
+	// tab.listのfocusedは全体で1つしかtrueにならないため、workspace単位の「今のタブ」はこちらで判定する。
+	ActiveTabID string         `json:"active_tab_id"`
 	Worktree    *herdrWorktree `json:"worktree"`
 }
 
@@ -189,6 +192,10 @@ type herdrPane struct {
 	Agent         string `json:"agent"`
 	// AgentStatus はpane.list自体が返す(実機確認済み: agent.listを別途呼ばなくてもここに含まれる)。
 	AgentStatus string `json:"agent_status"`
+	// TerminalTitleStripped は端末タイトルから先頭のスピナー等の装飾を除いたもの。
+	// 装飾付きのterminal_titleはエージェント動作中に毎フレーム変わり、pane_listの差分が
+	// 出続けて一覧が再描画され続けるため使わない。
+	TerminalTitleStripped string `json:"terminal_title_stripped"`
 }
 
 type herdrRect struct {
@@ -365,6 +372,7 @@ func (b *HerdrBackend) ListSessions() ([]backend.Session, error) {
 				wpanes = append(wpanes, backend.Pane{
 					Target: p.PaneID,
 					ID:     p.TerminalID,
+					Title:  p.TerminalTitleStripped,
 					// Cmd引き続きp.Agentのまま(既存フロントのpaneLabel()フォールバックとの後方互換用)。
 					// AgentはCmdと同値だが、agent_statusと対を成す明示フィールドとして別途持たせる。
 					Cmd:         p.Agent,
@@ -378,37 +386,26 @@ func (b *HerdrBackend) ListSessions() ([]backend.Session, error) {
 				Index:       t.Number,
 				ID:          t.TabID,
 				Name:        t.Label,
-				Active:      t.Focused,
+				Active:      t.Focused || t.TabID == w.ActiveTabID,
 				AgentStatus: t.AgentStatus,
 				Panes:       wpanes,
 			})
 		}
-		sessions = append(sessions, backend.Session{
-			Name:          w.WorkspaceID,
-			Attached:      w.Focused,
-			DisplayName:   w.Label,
-			AgentStatus:   w.AgentStatus,
-			WorktreeLabel: worktreeLabel(w.Worktree),
-			Windows:       windows,
-		})
+		sess := backend.Session{
+			Name:        w.WorkspaceID,
+			Attached:    w.Focused,
+			DisplayName: w.Label,
+			AgentStatus: w.AgentStatus,
+			Windows:     windows,
+		}
+		if wt := w.Worktree; wt != nil {
+			sess.RepoKey = wt.RepoKey
+			sess.RepoName = wt.RepoName
+			sess.LinkedWorktree = wt.IsLinkedWorktree
+		}
+		sessions = append(sessions, sess)
 	}
 	return sessions, nil
-}
-
-// worktreeLabel はherdrのworktree情報から"repo · dirname"形式の表示用ラベルを組み立てる。
-// herdrのソケットAPIはgitブランチ名を直接返さないため、linked worktreeについてはcheckout_pathの
-// ディレクトリ名をブランチ/ラベル相当として代用する(herdrはworktreeを"~/.herdr/worktrees/<repo>/<name>"
-// に配置するため、<name>は実質的に作成時のブランチ/ラベルと一致する。実機確認済み)。
-func worktreeLabel(wt *herdrWorktree) string {
-	if wt == nil || wt.RepoName == "" {
-		return ""
-	}
-	if wt.IsLinkedWorktree && wt.CheckoutPath != "" {
-		if base := filepath.Base(wt.CheckoutPath); base != "" && base != "." && base != wt.RepoName {
-			return wt.RepoName + " · " + base
-		}
-	}
-	return wt.RepoName
 }
 
 // tabLayoutRects はpanes(同一tab内)のうち先頭1つのpane_idだけを使ってpane.layoutを1回呼び、
