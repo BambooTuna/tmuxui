@@ -30,6 +30,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   initSettings();
   initAutopilot();
+  initPush();
   initSessions();
   initInputBar();
   initFiler();
@@ -47,7 +48,11 @@ document.addEventListener('DOMContentLoaded', () => {
         new Promise(resolve => setTimeout(resolve, 1500)),
       ])
     : Promise.resolve();
-  Promise.all([loadSessions(), fontReady]).then(armRestoreView);
+  // 通知のタップで開かれたときは、前回の画面よりその pane を優先する
+  Promise.all([loadSessions(), fontReady]).then(() => {
+    if (openPaneFromLaunchUrl()) pendingRestore = null;
+    armRestoreView();
+  });
   // 復元待ちの間は一覧を隠しているので、回線が悪く一覧の取得が返ってこないときでも
   // 3秒で一覧を出す(その後に届いたpane_listでも復元は試みる)。
   setTimeout(armRestoreView, 3000);

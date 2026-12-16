@@ -1,8 +1,8 @@
 'use strict';
 
 // ===== Autopilot =====
-// herdr 上で確認待ちになったエージェントに代わりに答えるスクリプトの ON/OFF と、判断条件テキストの編集。
-// 判断そのものはホスト側のスクリプトが行い、ここは /api/autopilot を読み書きするだけ。
+// herdr 上で確認待ちになったエージェントに代わりに答える機能の ON/OFF・通知の設定と、判断条件テキストの編集。
+// 判断はサーバー (internal/autopilot) が行い、ここは /api/autopilot を読み書きするだけ。
 
 const AUTOPILOT_POLL_MS = 5000;
 const AUTOPILOT_ACTION_LABELS = {
@@ -13,6 +13,7 @@ const AUTOPILOT_ACTION_LABELS = {
   error: 'エラー',
 };
 let autopilotBusy = false;
+let autopilotSettings = null;
 
 async function loadAutopilot() {
   try {
@@ -26,14 +27,21 @@ async function loadAutopilot() {
 function renderAutopilot(st, fillTexts) {
   $('autopilot-section').hidden = !st.available;
   if (!st.available) return;
-  $('autopilot-state').textContent = st.running ? '動作中' : '停止中';
-  $('autopilot-on').classList.toggle('active', st.running);
-  $('autopilot-off').classList.toggle('active', !st.running);
+  autopilotSettings = st.settings;
+  const on = st.settings.enabled;
+  $('autopilot-state').textContent = st.running ? '動作中'
+    : on ? '停止中 (Claude の接続設定が見つかりません)' : '停止中';
+  $('autopilot-on').classList.toggle('active', on);
+  $('autopilot-off').classList.toggle('active', !on);
+  document.querySelectorAll('[data-autopilot-opt]').forEach(btn => {
+    btn.classList.toggle('active', !!st.settings[btn.dataset.autopilotOpt] === (btn.dataset.value === 'on'));
+  });
+  if (st.lastError && !$('autopilot-error').classList.contains('autopilot-notice')) {
+    showAutopilotError(`直近のエラー: ${st.lastError}`);
+  }
   if (fillTexts) {
     $('autopilot-approve').value = st.texts.approve || '';
     $('autopilot-deny').value = st.texts.deny || '';
-    $('autopilot-after').value = st.texts.after || '';
-    $('autopilot-tools').value = st.texts.tools || '';
   }
   const list = $('autopilot-events');
   list.replaceChildren();
@@ -107,18 +115,25 @@ function saveAutopilotTexts() {
     body: JSON.stringify({
       approve: $('autopilot-approve').value,
       deny: $('autopilot-deny').value,
-      after: $('autopilot-after').value,
-      tools: $('autopilot-tools').value,
     }),
   }, '保存しました');
 }
 
-function initAutopilot() {
-  $('autopilot-on').addEventListener('click', () => {
-    $('autopilot-state').textContent = '起動中…';
-    autopilotRequest('/api/autopilot/start', { method: 'POST' });
+function saveAutopilotSettings(patch) {
+  if (!autopilotSettings) return;
+  autopilotRequest('/api/autopilot/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...autopilotSettings, ...patch }),
   });
-  $('autopilot-off').addEventListener('click', () => autopilotRequest('/api/autopilot/stop', { method: 'POST' }));
+}
+
+function initAutopilot() {
+  $('autopilot-on').addEventListener('click', () => saveAutopilotSettings({ enabled: true }));
+  $('autopilot-off').addEventListener('click', () => saveAutopilotSettings({ enabled: false }));
+  document.querySelectorAll('[data-autopilot-opt]').forEach(btn => {
+    btn.addEventListener('click', () => saveAutopilotSettings({ [btn.dataset.autopilotOpt]: btn.dataset.value === 'on' }));
+  });
   $('autopilot-save').addEventListener('click', saveAutopilotTexts);
   // 設定画面を開いている間だけ、状態と判断ログを更新する
   setInterval(() => {
