@@ -109,3 +109,15 @@ function paneLabels(panes) {
     return l;
   });
 }
+
+// 通知のタップで届いた行き先 (https://host/?pane=herdr:w1:p2) から pane の target を取り出す。
+// タップから時間が経ったものは捨てる: 開けなかった通知が、あとで tmuxui を開いたときに画面を奪わないようにする。
+const NOTIFIED_TTL_MS = 60000;
+function notifiedPaneTarget(href, at, now) {
+  if (!(now - at <= NOTIFIED_TTL_MS)) return null;
+  try {
+    return new URL(href).searchParams.get('pane') || null;
+  } catch (e) {
+    return null;
+  }
+}

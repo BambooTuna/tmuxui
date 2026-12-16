@@ -821,6 +821,7 @@ bus.on('ws:pane_list', e => {
     if ($('view-sessions').classList.contains('active')) renderSessionList();
     if (state.currentSession) renderPaneTabs();
   }
+  tryOpenPendingPane(); // 通知のタップで開きたい pane (push.js)。前回の画面の復元より先に試す
   tryRestoreView();
 });
 
