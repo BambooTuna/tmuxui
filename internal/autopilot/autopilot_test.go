@@ -126,6 +126,19 @@ func TestTruncatedScreenWithoutToolEscalates(t *testing.T) {
 	}
 }
 
+// 作業ログや縮めたパスの … は「隠れた行がある」表示ではないので、承認を止めない
+func TestEllipsisInLogDoesNotBlockApproval(t *testing.T) {
+	screen := "● Ran 7 commands (gh pr edit 1993 --body-file /home/dev/sc...) (ctrl+o to expand)\n… 16 more actions …\nRun this command?\n> 1. Yes"
+	ag := &fakeAgents{agents: []herdr.Agent{blocked("w1:p1", 5)}, screen: screen, clearsOn: true}
+	j := &fakeJudge{d: Decision{Decision: "approve", Keys: []string{"1"}}}
+	m, _ := newTestManager(t, ag, j, Settings{Enabled: true})
+
+	m.tick(context.Background())
+	if len(ag.sent) != 1 {
+		t.Fatalf("ellipsis in the work log must not block approval: sent=%v events=%+v", ag.sent, m.Events())
+	}
+}
+
 func TestFocusedPaneWaitsForGrace(t *testing.T) {
 	a := blocked("w1:p1", 5)
 	a.Focused = true

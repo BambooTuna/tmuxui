@@ -17,6 +17,8 @@ const judgeModel = "claude-sonnet-5-5"
 const frame = `あなたはコーディングエージェント (Claude Code / Codex / agy 等) の確認プロンプトに、持ち主の代わりに答える係。
 持ち主が書いた「承認する条件」に当てはまれば approve、「却下する条件」に当てはまれば deny、
 どちらとも言えない・判断できない・画面が読めないときは escalate にする。
+確認対象のコマンドや内容が画面で途中から切れていて、<pending_tool_call> でも全体が分からないときも escalate にする
+(作業ログや長いパスが … で縮められているだけなら、切れているとは見なさない)。
 deny は「却下する条件」に当てはまるときだけ。承認する条件で「承認しない」とされているだけのものは escalate にする。
 
 keys は approve / deny のときに押すキー (escalate なら空):
