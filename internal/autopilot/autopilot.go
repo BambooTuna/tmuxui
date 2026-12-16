@@ -265,7 +265,9 @@ func (m *Manager) tick(ctx context.Context) {
 	}
 }
 
-var truncated = regexp.MustCompile(`(?m)more lines|…|\.\.\.$`)
+// truncated は「この先に隠れた行がある」という表示 (… +12 lines / 12 more lines)。
+// 単なる … や ... は作業ログや長いパスの表示にも出るので、手がかりにしない (agy や Codex の確認が全部本人待ちになる)。
+var truncated = regexp.MustCompile(`(?i)\+\s?\d+ (more )?lines|\d+ more lines`)
 
 func (m *Manager) handle(ctx context.Context, a herdr.Agent, s Settings) error {
 	screen, err := m.agents.ReadAgentScreen(a.PaneID)
@@ -278,7 +280,7 @@ func (m *Manager) handle(ctx context.Context, a herdr.Agent, s Settings) error {
 	if err != nil {
 		return err
 	}
-	// 画面が省略されていて全文も取れないなら、承認・却下せず本人へ
+	// 確認対象に隠れた行があり、全文も取れないなら、承認・却下せず本人へ
 	if d.Decision != "escalate" && tool == "" && truncated.MatchString(screen) {
 		d = Decision{Decision: "escalate", Reason: "確認内容が画面外で省略されていて全文を確認できませんでした。" + d.Reason}
 	}
