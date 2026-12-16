@@ -143,13 +143,14 @@ function openCardMenu(sessionName) {
   cardMenuTarget = sessionName;
   const pinBtn = $('card-menu-pin');
   if (pinBtn) pinBtn.textContent = isPinned(sessionName) ? 'ピン解除' : 'ピン留め';
-  // 「タブ追加」はherdrセッション限定(tmuxはセッション詳細のタブ帯から足す)。
-  // 「worktree を追加」はgitリポジトリ配下のworkspaceだけ(repo_keyが無いと作成先が決まらない)。
-  const session = findSession(sessionName);
+  // 「タブ追加」「worktree を追加」はherdrセッション限定(tmuxセッションには無い概念のため)。
+  // herdrはworktreeをまだ持たないリポジトリのworkspaceにはrepo情報を付けないので、
+  // repo_keyの有無では出し分けない(最初の1本を作れなくなる)。
+  const isHerdr = findSession(sessionName)?.backend === 'herdr';
   const addTabBtn = $('card-menu-add-tab');
-  if (addTabBtn) addTabBtn.hidden = session?.backend !== 'herdr';
+  if (addTabBtn) addTabBtn.hidden = !isHerdr;
   const addWorktreeBtn = $('card-menu-add-worktree');
-  if (addWorktreeBtn) addWorktreeBtn.hidden = !session?.repo_key;
+  if (addWorktreeBtn) addWorktreeBtn.hidden = !isHerdr;
   cardMenuOverlay.show();
 }
 
