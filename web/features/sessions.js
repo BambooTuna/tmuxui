@@ -917,18 +917,4 @@ function initSessions() {
   }
 
   initWebterm();
-
-  // Android hardware back
-  window.addEventListener('popstate', () => {
-    if ($('drawer').classList.contains('open')) {
-      closeDrawer();
-      history.pushState(null, '');
-      return;
-    }
-    if ($('view-detail').classList.contains('active')) {
-      showSessionList();
-      history.pushState(null, '');
-    }
-  });
-  history.pushState(null, '');
 }

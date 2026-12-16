@@ -54,8 +54,17 @@ function showSettingsPage(id) {
   $('view-settings').inert = true;
 }
 
-function hideSettingsPages() {
-  for (const v of document.querySelectorAll('.settings-subview.active')) v.classList.remove('active');
+// instant が true なら、動きを付けずに閉じる。iPhone のスワイプで戻ったときは OS が先に画面を
+// 滑らせ終えているので、ここでも滑らせると二重に動いて見える。
+function hideSettingsPages(instant) {
+  for (const v of document.querySelectorAll('.settings-subview.active')) {
+    if (instant === true) v.style.transition = 'none';
+    v.classList.remove('active');
+    if (instant === true) {
+      void v.offsetWidth; // 動きなしの状態で一度確定させてから、元の動きに戻す
+      v.style.transition = '';
+    }
+  }
   $('view-settings').inert = false;
 }
 
