@@ -26,7 +26,16 @@ self.addEventListener('notificationclick', event => {
   event.notification.close();
   const url = new URL(event.notification.data?.url || '/', self.location.origin).href;
   event.waitUntil((async () => {
-    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    // iPhone では下の message が届かないまま前面に出たり、URL なしで起動し直されたりする。
+    // 画面側が起動時・復帰時に読めるよう、行き先を Cache にも残す (service worker は localStorage を
+    // 使えない)。名前は web/features/push.js と合わせる。
+    const remember = caches.open('tmuxui-nav')
+      .then(c => c.put('/__notified-pane', new Response(JSON.stringify({ url, at: Date.now() }))))
+      .catch(() => {});
+    const [wins] = await Promise.all([
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }),
+      remember,
+    ]);
     // 開いている tmuxui があれば、そこで該当 pane を開く (ページを読み直さない)
     for (const win of wins) {
       if (new URL(win.url).origin === self.location.origin) {

@@ -40,8 +40,8 @@ document.addEventListener('DOMContentLoaded', () => {
       ])
     : Promise.resolve();
   // 通知のタップで開かれたときは、前回の画面よりその pane を優先する
-  Promise.all([loadSessions(), fontReady]).then(() => {
-    if (openPaneFromLaunchUrl()) pendingRestore = null;
+  Promise.all([loadSessions(), fontReady, loadNotifiedPane()]).then(() => {
+    tryOpenPendingPane();
     armRestoreView();
   });
   // 復元待ちの間は一覧を隠しているので、回線が悪く一覧の取得が返ってこないときでも

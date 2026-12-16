@@ -7,7 +7,8 @@ import vm from 'node:vm';
 // model.jsはブラウザ用の素のスクリプト(グローバル関数)なので、vmで読み込んで関数を取り出す。
 const src = readFileSync(new URL('../web/core/model.js', import.meta.url), 'utf8');
 const m = vm.runInNewContext(
-  `${src}\n({ windowStatus, sessionStatus, namedTabTitle, tabTitle, headlineWindow, groupSessions, paneLabel, sessionDisplayName })`);
+  `${src}\n({ windowStatus, sessionStatus, namedTabTitle, tabTitle, headlineWindow, groupSessions, paneLabel, sessionDisplayName, notifiedPaneTarget })`,
+  { URL });
 
 const win = (index, over = {}) => ({ index, id: `t${index}`, name: '', agent_status: 'idle', panes: [], ...over });
 // vm内で作られた配列はこちらのArrayと別物(strictなdeepEqualが通らない)なので、名前だけこちら側の配列に写す
@@ -66,4 +67,14 @@ test('ペイン名はエージェント名を優先し、空にはならない',
   assert.equal(m.paneLabel({ agent: 'claude', title: '長い作業内容', cmd: 'claude' }), 'claude');
   assert.equal(m.paneLabel({ title: 'vim main.go', cmd: 'vim' }), 'vim main.go');
   assert.equal(m.paneLabel({ title: '', cmd: '' }), 'shell');
+});
+
+test('通知の行き先は、タップから1分以内のものだけ pane として取り出す', () => {
+  const href = 'https://host.example/?pane=herdr%3Aw1A%3Ap16';
+  const now = 1_000_000;
+  assert.equal(m.notifiedPaneTarget(href, now - 5_000, now), 'herdr:w1A:p16');
+  assert.equal(m.notifiedPaneTarget(href, now - 5 * 60_000, now), null); // 古いタップ
+  assert.equal(m.notifiedPaneTarget('https://host.example/', now, now), null); // テスト通知 (行き先なし)
+  assert.equal(m.notifiedPaneTarget(href, undefined, now), null); // 壊れた保存値
+  assert.equal(m.notifiedPaneTarget('/?pane=x', now, now), null); // 絶対 URL でないもの
 });
