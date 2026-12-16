@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/BambooTuna/tmuxui/internal/autopilot"
 	"github.com/BambooTuna/tmuxui/internal/backend"
 	"github.com/BambooTuna/tmuxui/internal/backend/herdr"
 	"github.com/BambooTuna/tmuxui/internal/backend/tmuxctl"
@@ -60,6 +61,8 @@ func main() {
 	registry.Register("tmux", tmuxBackend)
 	tmuxBackend.OnTopologyChange(h.BroadcastPaneList)
 
+	// autopilot は herdr 上でスクリプトを動かすため、herdr 連携があるときだけ使える
+	var autopilotHost autopilot.Host
 	switch cfg.HerdrMode {
 	case "off":
 		// herdr連携を無効化
@@ -76,6 +79,7 @@ func main() {
 		herdrBackend := herdr.New(path)
 		herdrBackend.OnTopologyChange(h.BroadcastPaneList)
 		registry.Register("herdr", herdrBackend)
+		autopilotHost = herdrBackend
 		if herdr.SocketReachable(path) {
 			log.Printf("herdr: connected via %s", path)
 		} else {
@@ -85,6 +89,7 @@ func main() {
 		herdrBackend := herdr.New(cfg.HerdrMode)
 		herdrBackend.OnTopologyChange(h.BroadcastPaneList)
 		registry.Register("herdr", herdrBackend)
+		autopilotHost = herdrBackend
 		if !herdr.SocketReachable(cfg.HerdrMode) {
 			log.Printf("herdr: socket %s not reachable yet, will retry on demand", cfg.HerdrMode)
 		}
@@ -109,6 +114,7 @@ func main() {
 			Registry:    registry,
 			Preferences: preferences,
 			Updates:     updateManager,
+			Autopilot:   autopilot.New(autopilotHost),
 		}),
 	}
 

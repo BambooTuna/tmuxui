@@ -29,6 +29,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   initSettings();
+  initAutopilot();
   initSessions();
   initInputBar();
   initFiler();
