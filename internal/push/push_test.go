@@ -57,7 +57,8 @@ func TestSendDropsGoneSubscriptions(t *testing.T) {
 	var hits atomic.Int32
 	ok := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
-		if r.Header.Get("Authorization") == "" || r.Header.Get("Content-Encoding") != "aes128gcm" {
+		// Topic を付けると Apple が 400 BadWebPushTopic で通知ごと拒否することがある
+		if r.Header.Get("Authorization") == "" || r.Header.Get("Content-Encoding") != "aes128gcm" || r.Header.Get("Topic") != "" {
 			t.Errorf("missing VAPID auth or encryption headers")
 		}
 		w.WriteHeader(http.StatusCreated)
@@ -81,11 +82,5 @@ func TestSendDropsGoneSubscriptions(t *testing.T) {
 	}
 	if s.Count() != 1 {
 		t.Fatalf("gone subscription should be removed, count=%d", s.Count())
-	}
-}
-
-func TestTopicSanitized(t *testing.T) {
-	if got := topic("w1A:p7E#12"); got != "w1Ap7E12" {
-		t.Fatalf("got %q", got)
 	}
 }

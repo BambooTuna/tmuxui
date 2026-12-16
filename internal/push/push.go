@@ -137,7 +137,8 @@ func (s *Service) Send(ctx context.Context, m Message) (int, error) {
 			VAPIDPrivateKey: s.keys.Private,
 			TTL:             60 * 60,
 			Urgency:         webpush.UrgencyHigh,
-			Topic:           topic(m.Tag),
+			// Topic ヘッダは送らない。Apple の通知サーバーは値の形式に厳しく (長さ 9 などで 400 BadWebPushTopic)、
+			// 通知が丸ごと届かなくなる。同じ通知の置き換えは、端末側で payload の tag が行う。
 		})
 		if err != nil {
 			lastErr = err
@@ -156,18 +157,4 @@ func (s *Service) Send(ctx context.Context, m Message) (int, error) {
 		}
 	}
 	return sent, lastErr
-}
-
-// topic は Topic ヘッダ (未配達の同じ通知をまとめる)。使える文字は URL-safe base64 の 32 文字まで。
-func topic(tag string) string {
-	out := make([]byte, 0, 32)
-	for _, c := range []byte(tag) {
-		if len(out) == 32 {
-			break
-		}
-		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' {
-			out = append(out, c)
-		}
-	}
-	return string(out)
 }
