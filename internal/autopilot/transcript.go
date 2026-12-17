@@ -15,9 +15,11 @@ const (
 	maxToolJSON    = 8000
 )
 
-// pendingTool は Claude Code の transcript から、確認待ちになっている tool 呼び出しの全文を取る。
+// pendingTool は Claude Code の transcript から、まだ結果が返っていない tool 呼び出しの全文を取る。
 // 確認画面は長いコマンドを「… N more lines」と省略するため、画面だけでは中身を判断しきれない。
-// Claude 以外や transcript が見つからないときは空を返す。
+// 確認中の呼び出しが transcript にまだ書かれていないこともある (並列の呼び出しは、応答全体が
+// 終わるまで書かれない)。そのとき直前の、もう済んだ呼び出しを返すと別の操作で判断してしまうので、
+// 結果が付いた呼び出しは返さない。Claude 以外や transcript が見つからないときも空を返す。
 func (m *Manager) pendingTool(a herdr.Agent) string {
 	sid := a.SessionID()
 	if a.Agent != "claude" || sid == "" || strings.ContainsAny(sid, `/\*?[`) {
@@ -36,37 +38,55 @@ func (m *Manager) pendingTool(a herdr.Agent) string {
 		f.Seek(-transcriptTail, io.SeekEnd)
 	}
 	data, _ := io.ReadAll(f)
-	lines := strings.Split(string(data), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
+
+	type use struct {
+		ID    string          `json:"-"`
+		Tool  string          `json:"tool"`
+		Input json.RawMessage `json:"input"`
+	}
+	var uses []use
+	done := map[string]bool{}
+	for _, line := range strings.Split(string(data), "\n") {
 		var entry struct {
+			Type    string `json:"type"`
 			Message struct {
-				Role    string            `json:"role"`
-				Content []json.RawMessage `json:"content"`
+				Content json.RawMessage `json:"content"`
 			} `json:"message"`
 		}
-		if json.Unmarshal([]byte(lines[i]), &entry) != nil || entry.Message.Role != "assistant" {
+		var blocks []struct {
+			Type      string          `json:"type"`
+			ID        string          `json:"id"`
+			Name      string          `json:"name"`
+			Input     json.RawMessage `json:"input"`
+			ToolUseID string          `json:"tool_use_id"`
+		}
+		// content が文字列の行 (ユーザーの発言) は blocks にならず、読み飛ばされる
+		if json.Unmarshal([]byte(line), &entry) != nil || json.Unmarshal(entry.Message.Content, &blocks) != nil {
 			continue
 		}
-		var uses []map[string]any
-		for _, c := range entry.Message.Content {
-			var block struct {
-				Type  string          `json:"type"`
-				Name  string          `json:"name"`
-				Input json.RawMessage `json:"input"`
+		// 会話そのものの行だけを見る。API に送った内容の控え (api-request-blob) には過去の呼び出しが
+		// 同じ id でもう一度書かれていて、読む範囲の外に結果がある古い呼び出しを拾ってしまう。
+		for _, b := range blocks {
+			switch {
+			case entry.Type == "assistant" && b.Type == "tool_use":
+				uses = append(uses, use{b.ID, b.Name, b.Input})
+			case entry.Type == "user" && b.Type == "tool_result":
+				done[b.ToolUseID] = true
 			}
-			if json.Unmarshal(c, &block) == nil && block.Type == "tool_use" {
-				uses = append(uses, map[string]any{"tool": block.Name, "input": block.Input})
-			}
 		}
-		if len(uses) == 0 {
-			continue
-		}
-		b, _ := json.Marshal(uses)
-		s := []rune(string(b))
-		if len(s) > maxToolJSON {
-			s = s[:maxToolJSON]
-		}
-		return string(s)
 	}
-	return ""
+	var pending []use
+	for _, u := range uses {
+		if !done[u.ID] {
+			pending = append(pending, u)
+		}
+	}
+	if len(pending) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal(pending)
+	if r := []rune(string(b)); len(r) > maxToolJSON {
+		return string(r[:maxToolJSON])
+	}
+	return string(b)
 }
