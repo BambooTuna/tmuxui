@@ -13,7 +13,9 @@ type Agent struct {
 	Focused        bool   `json:"focused"`
 	StateChangeSeq uint64 `json:"state_change_seq"`
 	Title          string `json:"terminal_title_stripped"`
-	Session        *struct {
+	// Name は herdr 上で付けた agent 名。他のエージェントが spawn した担当には付き、人が開いた pane には付かない
+	Name    string `json:"name"`
+	Session *struct {
 		Value string `json:"value"`
 	} `json:"agent_session"`
 }
