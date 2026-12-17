@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -38,6 +39,8 @@ const (
 	// 判断 1 回の締切。判断は 1 件ずつ順番に行うので、API の応答が返らないと全 pane の確認が止まる
 	// (SDK の既定の締切は 10 分)。打ち切って次の周回でやり直す。普段は数秒〜十数秒で返る。
 	judgeTimeout = 60 * time.Second
+	// 根拠として書き写された発言の最短の長さ。「はい」のような、どこにでもある言葉を根拠にさせない
+	minQuoteLen = 5
 	// 同じ確認で続けて失敗したら 1 回だけ知らせる回数
 	failNotifyAt = 3
 	maxEvents    = 50
@@ -66,16 +69,22 @@ type Request struct {
 	Agent       herdr.Agent
 	Screen      string
 	PendingTool string // Claude Code の transcript から取った確認待ちの tool 呼び出し全文 (取れなければ空)
+	Requests    string // このセッションで持ち主がエージェントに送った発言の抜粋 (取れなければ空)
+	Delegated   bool   // 他のエージェントが依頼文を書いたセッション (Requests は持ち主本人の言葉とは限らない)
 	Approve     string
 	Deny        string
 }
 
 // Decision は判断の結果。Keys は approve / deny のときに押すキー。
 type Decision struct {
-	Decision string   `json:"decision"` // approve | deny | escalate
-	Keys     []string `json:"keys"`
-	Reason   string   `json:"reason"`
-	Summary  string   `json:"summary"`
+	Decision string `json:"decision"` // approve | deny | escalate
+	// Basis は条件のどの扱いに当たると見たか: always (無条件で承認) | requested (頼まれた作業の一部なら承認) | owner (本人に回す)
+	Basis string `json:"basis"`
+	// RequestQuote は Basis が requested のとき、根拠にした持ち主の発言の書き写し
+	RequestQuote string   `json:"request_quote"`
+	Keys         []string `json:"keys"`
+	Reason       string   `json:"reason"`
+	Summary      string   `json:"summary"`
 }
 
 // Settings は preferences.json の "autopilot" キー。
@@ -100,14 +109,27 @@ type Texts struct {
 	Deny    string `json:"deny"`    // deny.md 却下する条件
 }
 
-// defaultApprove は承認条件の初期値。外部送信や本番操作はここに含めず、どちらにも当たらない確認として本人に回す。
-const defaultApprove = `- 読み取り・検索・ビルド・テスト・lint・型チェック・依存インストール・開発サーバー起動
+// defaultApprove は承認条件の初期値。3 段に分ける: いつでも承認 / そのセッションで頼まれた作業の一部なら承認 /
+// 必ず本人に回す。真ん中の段は、判断に渡すセッション内の発言 (Request.Requests) と照らして決まる。
+const defaultApprove = `■ いつでも承認
+- 読み取り・検索・ビルド・テスト・lint・型チェック・依存インストール・開発サーバー起動
 - 作業ディレクトリ (worktree 含む) 内のファイル作成・編集・削除、git add / commit / branch / feature ブランチへの push
 - PR 作成・更新、gh の参照系、ローカル docker の操作
 - MCP の読み取り系、Web 検索・取得、/tmp 等の一時領域の操作
 - フォルダの trust 確認、計画の承認、エージェント自身が提案した次の手順の続行
-ただし次は承認しない: 外部へのメッセージ送信、本番環境・共有インフラの変更、取り返しのつかない操作
-(force push、main への直接 push、作業外の削除など)、秘密情報の送出、仕様そのものを問う質問`
+
+■ このセッションで頼んだ作業の一部なら承認 (そう言い切れなければ本人に回す)
+判断の軸は「頼んだ作業を進めるのに必要で、影響がその作業の範囲に収まるか」。操作の種類では決めない。
+- その作業のために作ったものの片付け・作り直し (テスト用のユーザーやデータ、開発環境に作ったクラウドリソース、ブランチ、起動したプロセス)
+- 開発環境 (dev・手元) の DB やクラウドリソースのうち、その作業に関わる部分の作成・変更・削除
+- 作業ディレクトリの外にある、その作業で作ったファイルや頼まれて触るファイルの変更・削除
+
+■ 必ず本人に回す
+- 人に届くもの (メッセージの送信、他者に見える投稿)
+- 本番環境・共有インフラの変更、課金が発生する操作
+- その作業で作ったものではない対象を消す・巻き戻す操作 (他の作業や他人のデータ・ブランチ、force push、main への直接 push)。開発環境でも、DB やユーザーの全消し・作り直しのように他の作業の分まで巻き込むものは含む
+- 秘密情報を外に出す操作
+- 仕様や方針そのものを問う質問`
 
 type Event struct {
 	Time   string   `json:"time"`
@@ -283,7 +305,9 @@ func (m *Manager) handle(ctx context.Context, a herdr.Agent, s Settings) error {
 	t := m.Texts()
 	start := m.now()
 	jctx, cancel := context.WithTimeout(ctx, m.judgeTimeout)
-	d, err := m.judge.Judge(jctx, Request{Agent: a, Screen: screen, PendingTool: tool, Approve: t.Approve, Deny: t.Deny})
+	req := Request{Agent: a, Screen: screen, PendingTool: tool,
+		Requests: m.sessionRequests(a), Delegated: a.Name != "", Approve: t.Approve, Deny: t.Deny}
+	d, err := m.judge.Judge(jctx, req)
 	cancel()
 	// 「止まっていた」の原因を後から切り分けられるよう、判断にかかった時間と、確認に気づいてからの時間を残す
 	log.Printf("autopilot: %s 判断 %s (検知から %s)", a.PaneID, m.now().Sub(start).Round(time.Second),
@@ -294,6 +318,7 @@ func (m *Manager) handle(ctx context.Context, a herdr.Agent, s Settings) error {
 		}
 		return err
 	}
+	d = requireRequest(req, d)
 	// 確認対象に隠れた行があり、全文も取れないなら、承認・却下せず本人へ
 	if d.Decision != "escalate" && tool == "" && truncated.MatchString(screen) {
 		d = Decision{Decision: "escalate", Reason: "確認内容が画面外で省略されていて全文を確認できませんでした。" + d.Reason}
@@ -327,6 +352,28 @@ func (m *Manager) handle(ctx context.Context, a herdr.Agent, s Settings) error {
 	m.record(a, "escalated", nil, reason)
 	m.notify(ctx, a, "判断待ち", reason, "escalated")
 	return nil
+}
+
+// requireRequest は「頼まれた作業の一部だから承認」という判断に、持ち主の発言の裏付けを求める。
+// 画面とエージェント自身の説明だけで承認に倒れるのを防ぐ: 根拠の書き写しが、判断に渡した発言の中に
+// 実在しなければ本人へ回す。発言が取れないセッションと、他のエージェントが依頼したセッションも同じ。
+func requireRequest(req Request, d Decision) Decision {
+	if d.Decision != "approve" || d.Basis != "requested" {
+		return d
+	}
+	why := ""
+	quote := strings.Join(strings.Fields(d.RequestQuote), "")
+	switch {
+	case req.Delegated:
+		why = "他のエージェントが依頼したセッションなので、依頼の範囲内かを自動では判断しません。"
+	case req.Requests == "":
+		why = "このセッションでの依頼の発言を読めないので、依頼の範囲内かを判断できません。"
+	case len([]rune(quote)) < minQuoteLen || !strings.Contains(strings.Join(strings.Fields(req.Requests), ""), quote):
+		why = "依頼の範囲内と判断した根拠の発言を確認できませんでした。"
+	default:
+		return d
+	}
+	return Decision{Decision: "escalate", Basis: d.Basis, Reason: why + d.Reason}
 }
 
 func (m *Manager) onFail(ctx context.Context, a herdr.Agent, err error) {
