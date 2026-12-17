@@ -317,6 +317,8 @@ func TestRequestedApprovalNeedsOwnerQuote(t *testing.T) {
 		{"発言が取れない", Request{}, ok, "escalate"},
 		{"他のエージェントが依頼したセッション", Request{Requests: reqs, Delegated: true}, ok, "escalate"},
 		{"無条件の承認は発言を求めない", Request{}, Decision{Decision: "approve", Basis: "always", Keys: []string{"1"}}, "approve"},
+		{"名指しの依頼が要る操作も、根拠が無ければ通さない", Request{Requests: reqs}, Decision{Decision: "approve", Basis: "named", RequestQuote: "force push しておいて"}, "escalate"},
+		{"名指しの依頼が発言にある", Request{Requests: reqs}, Decision{Decision: "approve", Basis: "named", Keys: []string{"1"}, RequestQuote: "PR作っていいよ"}, "approve"},
 		{"本人待ちはそのまま", Request{Requests: reqs}, Decision{Decision: "escalate", Basis: "requested"}, "escalate"},
 	}
 	for _, c := range cases {
@@ -334,6 +336,23 @@ func TestUngroundedRequestedApprovalIsEscalated(t *testing.T) {
 	m.tick(context.Background())
 	if len(ag.sent) != 0 || len(n.msgs) != 1 || !strings.Contains(n.msgs[0].Title, "判断待ち") {
 		t.Fatalf("sent=%v msgs=%+v", ag.sent, n.msgs)
+	}
+}
+
+// 依頼を根拠に承認したときは、根拠にした発言を記録に残す
+func TestRequestedApprovalRecordsQuote(t *testing.T) {
+	ag := &fakeAgents{agents: []herdr.Agent{blocked("w1:p1", 1)}, screen: "Do you want to proceed?", clearsOn: true}
+	j := &fakeJudge{d: Decision{Decision: "approve", Basis: "requested", Keys: []string{"1"}, Reason: "UAT の片付け", RequestQuote: "UAT を実物の Firebase で通して"}}
+	m, _ := newTestManager(t, ag, j, Settings{Enabled: true})
+	human := `{"type":"user","origin":{"kind":"human"},"timestamp":"2026-12-16T01:43:00.000Z","message":{"role":"user","content":"2FA の UAT を実物の Firebase で通して"}}`
+	ag.agents[0] = writeTranscript(t, m, "sid5", human)
+	m.tick(context.Background())
+	ev := m.Events()
+	if len(ag.sent) != 1 || len(ev) != 1 || ev[0].Action != "approved" || !strings.Contains(ev[0].Reason, "根拠にした発言:「UAT を実物の Firebase で通して」") {
+		t.Fatalf("sent=%v events=%+v", ag.sent, ev)
+	}
+	if !strings.Contains(j.got.Requests, "UAT を実物の Firebase で通して") || j.got.Delegated {
+		t.Fatalf("判断に発言が渡っていない: %+v", j.got)
 	}
 }
 

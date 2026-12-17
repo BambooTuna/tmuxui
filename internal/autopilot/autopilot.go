@@ -78,9 +78,10 @@ type Request struct {
 // Decision は判断の結果。Keys は approve / deny のときに押すキー。
 type Decision struct {
 	Decision string `json:"decision"` // approve | deny | escalate
-	// Basis は条件のどの扱いに当たると見たか: always (無条件で承認) | requested (頼まれた作業の一部なら承認) | owner (本人に回す)
+	// Basis は条件のどの扱いに当たると見たか: always (無条件で承認) | requested (頼まれた作業の一部なら承認) |
+	// named (その操作を名指しで頼まれたときだけ承認) | owner (本人に回す)
 	Basis string `json:"basis"`
-	// RequestQuote は Basis が requested のとき、根拠にした持ち主の発言の書き写し
+	// RequestQuote は Basis が requested / named のとき、根拠にした持ち主の発言の書き写し
 	RequestQuote string   `json:"request_quote"`
 	Keys         []string `json:"keys"`
 	Reason       string   `json:"reason"`
@@ -123,11 +124,12 @@ const defaultApprove = `■ いつでも承認
 - その作業のために作ったものの片付け・作り直し (テスト用のユーザーやデータ、開発環境に作ったクラウドリソース、ブランチ、起動したプロセス)
 - 開発環境 (dev・手元) の DB やクラウドリソースのうち、その作業に関わる部分の作成・変更・削除
 - 作業ディレクトリの外にある、その作業で作ったファイルや頼まれて触るファイルの変更・削除
+- その作業で作ったものではない対象を消す・巻き戻す操作は、その操作を名指しで頼んだ発言があるときだけ
+  (他の作業や他人のデータ・ブランチ、開発環境の DB やユーザーの全消し・作り直し、git reset --hard、force push、main への直接 push)
 
-■ 必ず本人に回す
+■ 必ず本人に回す (頼んだ発言があっても)
 - 人に届くもの (メッセージの送信、他者に見える投稿)
 - 本番環境・共有インフラの変更、課金が発生する操作
-- その作業で作ったものではない対象を消す・巻き戻す操作 (他の作業や他人のデータ・ブランチ、force push、main への直接 push)。開発環境でも、DB やユーザーの全消し・作り直しのように他の作業の分まで巻き込むものは含む
 - 秘密情報を外に出す操作
 - 仕様や方針そのものを問う質問`
 
@@ -337,9 +339,13 @@ func (m *Manager) handle(ctx context.Context, a herdr.Agent, s Settings) error {
 			if d.Decision == "deny" {
 				action, label = "denied", "却下"
 			}
-			m.record(a, action, d.Keys, d.Reason)
+			reason := d.Reason
+			if d.RequestQuote != "" {
+				reason += fmt.Sprintf(" (根拠にした発言:「%s」)", truncate(d.RequestQuote, 80))
+			}
+			m.record(a, action, d.Keys, reason)
 			if s.NotifyDecisions {
-				m.notify(ctx, a, label, d.Reason, action)
+				m.notify(ctx, a, label, reason, action)
 			}
 			return nil
 		}
@@ -358,7 +364,7 @@ func (m *Manager) handle(ctx context.Context, a herdr.Agent, s Settings) error {
 // 画面とエージェント自身の説明だけで承認に倒れるのを防ぐ: 根拠の書き写しが、判断に渡した発言の中に
 // 実在しなければ本人へ回す。発言が取れないセッションと、他のエージェントが依頼したセッションも同じ。
 func requireRequest(req Request, d Decision) Decision {
-	if d.Decision != "approve" || d.Basis != "requested" {
+	if d.Decision != "approve" || (d.Basis != "requested" && d.Basis != "named") {
 		return d
 	}
 	why := ""
