@@ -35,8 +35,8 @@ const (
 	focusGrace = 30 * time.Second
 	// キーを送ってから、確認が消えたかを見るまでの待ち時間
 	settleWait = 3 * time.Second
-	// 判断 1 回の締切。API が詰まると応答が 10 分近く返らないことがあり、その間は判断が順番待ちになって
-	// 全 pane の確認が止まる。早めに打ち切って次の周回でやり直す (普段は数秒〜十数秒で返る)。
+	// 判断 1 回の締切。判断は 1 件ずつ順番に行うので、API の応答が返らないと全 pane の確認が止まる
+	// (SDK の既定の締切は 10 分)。打ち切って次の周回でやり直す。普段は数秒〜十数秒で返る。
 	judgeTimeout = 60 * time.Second
 	// 同じ確認で続けて失敗したら 1 回だけ知らせる回数
 	failNotifyAt = 3
@@ -145,6 +145,8 @@ type Manager struct {
 	home     string // Claude Code の transcript を探す $HOME
 	now      func() time.Time
 	sleep    func(time.Duration)
+	// 判断 1 回の締切 (テストで短くする)
+	judgeTimeout time.Duration
 
 	// 以下は Run のループ (1 goroutine) だけが触る
 	handled  map[string]uint64 // pane -> 捌き終えた state_change_seq
@@ -162,7 +164,7 @@ func New(agents Agents, judge Judge, notifier Notifier, p *prefs.Preferences) *M
 	return &Manager{
 		agents: agents, judge: judge, notifier: notifier, prefs: p,
 		dir: filepath.Join(home, ".config", "tmuxui", "autopilot"), home: home,
-		now: time.Now, sleep: time.Sleep,
+		now: time.Now, sleep: time.Sleep, judgeTimeout: judgeTimeout,
 		handled: map[string]uint64{}, seen: map[key]time.Time{}, fails: map[key]int{}, notified: map[key]bool{},
 	}
 }
@@ -280,7 +282,7 @@ func (m *Manager) handle(ctx context.Context, a herdr.Agent, s Settings) error {
 	tool := m.pendingTool(a)
 	t := m.Texts()
 	start := m.now()
-	jctx, cancel := context.WithTimeout(ctx, judgeTimeout)
+	jctx, cancel := context.WithTimeout(ctx, m.judgeTimeout)
 	d, err := m.judge.Judge(jctx, Request{Agent: a, Screen: screen, PendingTool: tool, Approve: t.Approve, Deny: t.Deny})
 	cancel()
 	// 「止まっていた」の原因を後から切り分けられるよう、判断にかかった時間と、確認に気づいてからの時間を残す
@@ -288,7 +290,7 @@ func (m *Manager) handle(ctx context.Context, a herdr.Agent, s Settings) error {
 		m.now().Sub(m.seen[key{a.PaneID, a.StateChangeSeq}]).Round(time.Second))
 	if err != nil {
 		if jctx.Err() == context.DeadlineExceeded {
-			return fmt.Errorf("判断が %d 秒以内に返りませんでした (API の応答待ち)", int(judgeTimeout.Seconds()))
+			return fmt.Errorf("判断が %d 秒以内に返りませんでした (API の応答待ち)", int(m.judgeTimeout.Seconds()))
 		}
 		return err
 	}

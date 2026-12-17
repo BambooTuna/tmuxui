@@ -247,24 +247,21 @@ func TestJudgeTimeoutDoesNotHangOrApprove(t *testing.T) {
 	m, _ := newTestManager(t, ag, &fakeJudge{}, Settings{Enabled: true})
 	j := &slowJudge{}
 	m.judge = j
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond) // 締切の代わり
-	defer cancel()
-	done := make(chan struct{})
-	go func() { m.tick(ctx); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("判断が返らないと tick が止まったままになる")
+	m.judgeTimeout = 20 * time.Millisecond
+	for want := 1; want <= 2; want++ { // 2 周目: 済みにせず、もう一度判断を試みる
+		done := make(chan struct{})
+		go func() { m.tick(context.Background()); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("判断が返らないと tick が止まったままになる")
+		}
+		if j.calls != want || len(ag.sent) != 0 {
+			t.Fatalf("calls=%d (want %d) sent=%v", j.calls, want, ag.sent)
+		}
 	}
-	if len(ag.sent) != 0 || m.handled["w1:p1"] == 1 {
-		t.Fatalf("sent=%v handled=%v", ag.sent, m.handled)
-	}
-	// 失敗として数え、次の周回でもう一度判断を試みる
-	ctx2, cancel2 := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel2()
-	m.tick(ctx2)
-	if j.calls != 2 {
-		t.Fatalf("calls=%d", j.calls)
+	if !strings.Contains(m.lastErr, "返りませんでした") {
+		t.Fatalf("締切による失敗が記録されていない: %q", m.lastErr)
 	}
 }
 
