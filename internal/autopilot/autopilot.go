@@ -35,6 +35,9 @@ const (
 	focusGrace = 30 * time.Second
 	// キーを送ってから、確認が消えたかを見るまでの待ち時間
 	settleWait = 3 * time.Second
+	// 判断 1 回の締切。API が詰まると応答が 10 分近く返らないことがあり、その間は判断が順番待ちになって
+	// 全 pane の確認が止まる。早めに打ち切って次の周回でやり直す (普段は数秒〜十数秒で返る)。
+	judgeTimeout = 60 * time.Second
 	// 同じ確認で続けて失敗したら 1 回だけ知らせる回数
 	failNotifyAt = 3
 	maxEvents    = 50
@@ -276,8 +279,13 @@ func (m *Manager) handle(ctx context.Context, a herdr.Agent, s Settings) error {
 	}
 	tool := m.pendingTool(a)
 	t := m.Texts()
-	d, err := m.judge.Judge(ctx, Request{Agent: a, Screen: screen, PendingTool: tool, Approve: t.Approve, Deny: t.Deny})
+	jctx, cancel := context.WithTimeout(ctx, judgeTimeout)
+	d, err := m.judge.Judge(jctx, Request{Agent: a, Screen: screen, PendingTool: tool, Approve: t.Approve, Deny: t.Deny})
+	cancel()
 	if err != nil {
+		if jctx.Err() == context.DeadlineExceeded {
+			return fmt.Errorf("判断が %d 秒以内に返りませんでした (API の応答待ち)", int(judgeTimeout.Seconds()))
+		}
 		return err
 	}
 	// 確認対象に隠れた行があり、全文も取れないなら、承認・却下せず本人へ

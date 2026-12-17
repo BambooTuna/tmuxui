@@ -2,6 +2,7 @@ package autopilot
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -171,20 +172,99 @@ func TestDisabledOnlyNotifiesBlockedOnce(t *testing.T) {
 	}
 }
 
-func TestPendingToolReadsTranscript(t *testing.T) {
-	ag := &fakeAgents{}
-	m, _ := newTestManager(t, ag, &fakeJudge{}, Settings{})
+func writeTranscript(t *testing.T, m *Manager, sid string, lines ...string) herdr.Agent {
+	t.Helper()
 	dir := filepath.Join(m.home, ".claude", "projects", "proj")
 	os.MkdirAll(dir, 0o700)
-	os.WriteFile(filepath.Join(dir, "sid1.jsonl"), []byte(
-		`{"message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"rm -rf build"}}]}}`+"\n"+
-			`{"message":{"role":"user","content":"x"}}`+"\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, sid+".jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 	a := blocked("w1:p1", 1)
 	a.Session = &struct {
 		Value string `json:"value"`
-	}{Value: "sid1"}
+	}{Value: sid}
+	return a
+}
+
+const (
+	useLine    = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"%s","name":"Bash","input":{"command":"%s"}}]}}`
+	resultLine = `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":"ok"}]}}`
+	// API に送った内容の控え。過去の呼び出しが同じ形でもう一度書かれる
+	blobLine = `{"type":"api-request-blob","message":{"role":"assistant","content":[{"type":"tool_use","id":"%s","name":"Bash","input":{"command":"%s"}}]}}`
+)
+
+func TestPendingToolReadsTranscript(t *testing.T) {
+	m, _ := newTestManager(t, &fakeAgents{}, &fakeJudge{}, Settings{})
+	a := writeTranscript(t, m, "sid1",
+		fmt.Sprintf(useLine, "t1", "rm -rf build"),
+		`{"type":"user","message":{"role":"user","content":"x"}}`)
 	if got := m.pendingTool(a); !strings.Contains(got, "rm -rf build") {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// 並列の呼び出しは 1 つずつ別の行に書かれる。最後の 1 つではなく、結果が無いものを全部返す
+func TestPendingToolReturnsAllUnresolvedParallelCalls(t *testing.T) {
+	m, _ := newTestManager(t, &fakeAgents{}, &fakeJudge{}, Settings{})
+	a := writeTranscript(t, m, "sid2",
+		fmt.Sprintf(useLine, "t0", "ls done"),
+		fmt.Sprintf(resultLine, "t0"),
+		fmt.Sprintf(useLine, "t1", "firebase delete users"),
+		fmt.Sprintf(useLine, "t2", "pnpm test"),
+		fmt.Sprintf(resultLine, "t2"),
+		fmt.Sprintf(useLine, "t3", "git status"))
+	got := m.pendingTool(a)
+	if !strings.Contains(got, "firebase delete users") || !strings.Contains(got, "git status") {
+		t.Fatalf("結果の無い呼び出しが欠けている: %q", got)
+	}
+	if strings.Contains(got, "ls done") || strings.Contains(got, "pnpm test") {
+		t.Fatalf("済んだ呼び出しが混ざっている: %q", got)
+	}
+}
+
+// 確認中の呼び出しがまだ書かれていないとき、直前の済んだ呼び出しを返さない (別の操作で判断してしまう)
+func TestPendingToolIgnoresResolvedCalls(t *testing.T) {
+	m, _ := newTestManager(t, &fakeAgents{}, &fakeJudge{}, Settings{})
+	a := writeTranscript(t, m, "sid3",
+		fmt.Sprintf(useLine, "t1", "gh pr merge 3"),
+		fmt.Sprintf(resultLine, "t1"),
+		fmt.Sprintf(blobLine, "t0", "old command outside the tail"), // 結果は読む範囲の外
+		fmt.Sprintf(blobLine, "t1", "gh pr merge 3"))
+	if got := m.pendingTool(a); got != "" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+type slowJudge struct{ fakeJudge }
+
+func (j *slowJudge) Judge(ctx context.Context, _ Request) (Decision, error) {
+	j.calls++
+	<-ctx.Done() // 応答が返らない API
+	return Decision{}, ctx.Err()
+}
+
+// 判断が返らないときは締切で打ち切り、キーを送らず、次の周回でやり直す
+func TestJudgeTimeoutDoesNotHangOrApprove(t *testing.T) {
+	ag := &fakeAgents{agents: []herdr.Agent{blocked("w1:p1", 1)}, screen: "Do you want to proceed?"}
+	m, _ := newTestManager(t, ag, &fakeJudge{}, Settings{Enabled: true})
+	j := &slowJudge{}
+	m.judge = j
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond) // 締切の代わり
+	defer cancel()
+	done := make(chan struct{})
+	go func() { m.tick(ctx); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("判断が返らないと tick が止まったままになる")
+	}
+	if len(ag.sent) != 0 || m.handled["w1:p1"] == 1 {
+		t.Fatalf("sent=%v handled=%v", ag.sent, m.handled)
+	}
+	// 失敗として数え、次の周回でもう一度判断を試みる
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel2()
+	m.tick(ctx2)
+	if j.calls != 2 {
+		t.Fatalf("calls=%d", j.calls)
 	}
 }
 
