@@ -279,9 +279,13 @@ func (m *Manager) handle(ctx context.Context, a herdr.Agent, s Settings) error {
 	}
 	tool := m.pendingTool(a)
 	t := m.Texts()
+	start := m.now()
 	jctx, cancel := context.WithTimeout(ctx, judgeTimeout)
 	d, err := m.judge.Judge(jctx, Request{Agent: a, Screen: screen, PendingTool: tool, Approve: t.Approve, Deny: t.Deny})
 	cancel()
+	// 「止まっていた」の原因を後から切り分けられるよう、判断にかかった時間と、確認に気づいてからの時間を残す
+	log.Printf("autopilot: %s 判断 %s (検知から %s)", a.PaneID, m.now().Sub(start).Round(time.Second),
+		m.now().Sub(m.seen[key{a.PaneID, a.StateChangeSeq}]).Round(time.Second))
 	if err != nil {
 		if jctx.Err() == context.DeadlineExceeded {
 			return fmt.Errorf("判断が %d 秒以内に返りませんでした (API の応答待ち)", int(judgeTimeout.Seconds()))
