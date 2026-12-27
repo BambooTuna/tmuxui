@@ -744,6 +744,77 @@ func TestHerdrBackendNewWorktree(t *testing.T) {
 	}
 }
 
+// runForURLServer はtab.create/pane.send_textに応え、pane.readではscreenを返すfake。
+func runForURLServer(t *testing.T, screen string) (*fakeHerdrServer, *string) {
+	s := newFakeHerdrServer(t)
+	var sent string
+	s.on("tab.create", func(json.RawMessage) (interface{}, string, string) {
+		return map[string]interface{}{
+			"tab":       map[string]interface{}{"tab_id": "w1:t9"},
+			"root_pane": map[string]interface{}{"pane_id": "w1:p9"},
+		}, "", ""
+	})
+	s.on("pane.send_text", func(params json.RawMessage) (interface{}, string, string) {
+		var p struct {
+			Text string `json:"text"`
+		}
+		json.Unmarshal(params, &p)
+		sent = p.Text
+		return map[string]string{"type": "ok"}, "", ""
+	})
+	s.on("pane.read", func(json.RawMessage) (interface{}, string, string) {
+		return map[string]interface{}{"read": map[string]interface{}{"text": screen}}, "", ""
+	})
+	s.on("tab.close", func(json.RawMessage) (interface{}, string, string) {
+		return map[string]string{"type": "ok"}, "", ""
+	})
+	return s, &sent
+}
+
+func TestHerdrBackendRunForURLReturnsURLPrintedAfterTheCommand(t *testing.T) {
+	// タブを作った直後に打つので、画面は「端末のエコー → シェル起動時の案内 → プロンプトつきの
+	// 入力行 → 出力」の順になる(実機確認済み)。案内や入力行のURLは拾わず、commandが出したURLを返す。
+	s, sent := runForURLServer(t, "echo tmuxui-host-''start; serve 'a.md' && exit || echo tmuxui-host-''failed\n"+
+		"update available: https://motd.example/\n"+
+		"~ » echo tmuxui-host-''start; serve 'a.md' && exit || echo tmuxui-host-''failed   https://prompt.example/\n"+
+		"tmuxui-host-start\n"+
+		"→ http://host.example:8000/a.md  (1時間後に自動終了)\n")
+	b := New(s.socketPath())
+	defer b.Close()
+
+	got, err := b.RunForURL("w1", "/repo", "serve 'a.md'")
+	if err != nil || got != "http://host.example:8000/a.md" {
+		t.Fatalf("RunForURL = %q, %v", got, err)
+	}
+	if *sent != "echo tmuxui-host-''start; serve 'a.md' && exit || echo tmuxui-host-''failed\n" {
+		t.Errorf("sent text = %q", *sent)
+	}
+	for _, m := range s.calledMethods() {
+		if m == "tab.close" {
+			t.Error("tab must stay open while the command keeps serving")
+		}
+	}
+}
+
+func TestHerdrBackendRunForURLClosesTabAndReportsWhenCommandFails(t *testing.T) {
+	s, _ := runForURLServer(t, "~ » echo tmuxui-host-''start; serve 'no.md' && exit || echo tmuxui-host-''failed\n"+
+		"tmuxui-host-start\nnot found: no.md        /0.1s\ntmuxui-host-failed\n~ » \n")
+	b := New(s.socketPath())
+	defer b.Close()
+
+	_, err := b.RunForURL("w1", "", "serve 'no.md'")
+	if err == nil || err.Error() != "not found: no.md /0.1s" {
+		t.Fatalf("err = %v, want the command's last output line", err)
+	}
+	closed := false
+	for _, m := range s.calledMethods() {
+		closed = closed || m == "tab.close"
+	}
+	if !closed {
+		t.Error("tab.close was not called after the command failed")
+	}
+}
+
 func TestHerdrBackendKillWindowResolvesTabID(t *testing.T) {
 	s := newFakeHerdrServer(t)
 	s.on("tab.list", func(json.RawMessage) (interface{}, string, string) {

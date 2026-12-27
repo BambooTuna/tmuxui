@@ -100,6 +100,12 @@ func (b *TmuxControlBackend) NewWorktree(sessionName, branch string) error {
 	return backend.ErrUnsupported
 }
 
+// RunForURL: tmuxバックエンドは未対応。
+// ponytail: 要るなら new-window -P -F '#{pane_id}' と capture-pane -J でherdr版と同じ流れを組む。
+func (b *TmuxControlBackend) RunForURL(sessionName, cwd, command string) (string, error) {
+	return "", backend.ErrUnsupported
+}
+
 func (b *TmuxControlBackend) ValidTarget(s string) bool {
 	return isValidTarget(s)
 }

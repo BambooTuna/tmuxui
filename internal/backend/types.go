@@ -54,6 +54,12 @@ type PaneBackend interface {
 	// ErrUnsupportedを返す。
 	NewWorktree(sessionName, branch string) error
 
+	// RunForURL はsessionName(ネイティブ形式)に新しいウィンドウを作り、cwdでcommandを走らせて、
+	// 出力に最初に現れたURLを返す(端末に出ているパスをタップして配る機能用)。URLが出ないまま
+	// 終わった・待ち切れなかったときは、作ったウィンドウを閉じて出力の末尾をエラーにする。
+	// 未対応のバックエンドはErrUnsupportedを返す。
+	RunForURL(sessionName, cwd, command string) (string, error)
+
 	// OnTopologyChange はセッション/ウィンドウ/ペイン構成が変化した際に呼ばれるコールバックを登録する。
 	OnTopologyChange(fn func())
 

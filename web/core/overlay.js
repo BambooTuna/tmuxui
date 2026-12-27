@@ -53,7 +53,8 @@ function createDrawer(overlayId, panelId, openClass = 'open') {
 }
 
 // ===== 汎用モーダル(確認/入力ダイアログ) =====
-function showModal({ message, input, inputValue, input2, input2Placeholder, okLabel, okDanger }) {
+// noFocus: 入力欄にフォーカスしない(書き換えが任意のとき、スマホでキーボードを出さないため)
+function showModal({ message, input, inputValue, input2, input2Placeholder, okLabel, okDanger, noFocus }) {
   return new Promise(resolve => {
     $('modal-message').textContent = message;
     const inp = $('modal-input');
@@ -75,7 +76,7 @@ function showModal({ message, input, inputValue, input2, input2Placeholder, okLa
     okBtn.textContent = okLabel || 'OK';
     okBtn.style.background = okDanger ? 'var(--error)' : 'var(--accent)';
     $('modal-overlay').hidden = false;
-    if (input) inp.focus();
+    if (input && !noFocus) inp.focus();
 
     let unbindOverlay = () => {};
 

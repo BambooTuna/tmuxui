@@ -27,6 +27,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initSnippetSheet();
   initRemoteScrollButtons();
   initTextView();
+  initLinks();
   initBack(); // 各画面の要素がそろってから (開閉を見張る)
 
   connectWS();

@@ -127,6 +127,7 @@ tailscale serve --bg off
 - **Key input from the phone** — arrows / Enter / Ctrl+key / snippets, laid out for one-handed use.
 - **Snippets** — drop text files in `~/.config/tmuxui/snippets/` (any extension) and send them to a pane with one tap. Filenames become labels.
 - **Permission alerts** — detected Claude Code permission prompts pop up as notification banners; you respond in the pane itself. herdr panes use their structured blocked status instead.
+- **Tap to open URLs and paths** — tap (or click) a URL in the terminal to open it in a new tab. For paths (herdr sessions only), tmuxui asks for confirmation, runs `serve <path>` in a new tab on the host, and opens the URL it prints (you can edit the command first). `serve` can be any command on the host's `PATH` that prints a URL and keeps serving.
 - **Filer** — browse host directories, upload into `~/.tmuxui/uploads/YYYY-MM-DD/`, preview HTML files in the browser.
 - **Session lifecycle** — create, rename, kill sessions from the phone.
 - **Auto-update / version switch** — check for updates or switch to a listed release from the settings screen.

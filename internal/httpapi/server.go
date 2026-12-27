@@ -70,6 +70,7 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("POST /api/sessions/{name}/rename", s.withPaneNotify(s.handleRenameSession))
 	mux.HandleFunc("POST /api/sessions/{name}/windows", s.withPaneNotify(s.handleCreateWindow))
 	mux.HandleFunc("POST /api/sessions/{name}/worktrees", s.withPaneNotify(s.handleCreateWorktree))
+	mux.HandleFunc("POST /api/sessions/{name}/host", s.withPaneNotify(s.handleHost))
 	mux.HandleFunc("DELETE /api/sessions/{name}/windows/{index}", s.withPaneNotify(s.handleKillWindow))
 	mux.HandleFunc("POST /api/sessions/{name}/windows/{index}/rename", s.withPaneNotify(s.handleRenameWindow))
 	mux.HandleFunc("GET /api/panes/{target}/content", s.handlePaneContent)

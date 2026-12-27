@@ -201,6 +201,39 @@ function termGetBufferText() {
   return lines.join('\n');
 }
 
+// 画面上の座標にある行と、その前後の行を返す(features/links.js用): { rows, at, index }。
+// rows[i] = { text, full: 右端のセルまで埋まっている, wrapped: xterm.jsが折り返した続きの行 }、
+// at はその座標の行、index はその行の中の文字位置。dyで上下の行にずらせる。
+// 全角文字は2セルを占めるので、セルの位置と文字の位置は一致しない。
+const TERM_LINK_ROWS = 8; // 折り返したリンクを辿るために前後に読む行数
+function termRowsAt(clientX, clientY, dy = 0) {
+  const screen = terminal && terminal.element && terminal.element.querySelector('.xterm-screen');
+  if (!screen) return null;
+  const r = screen.getBoundingClientRect();
+  const col = Math.floor((clientX - r.left) / (r.width / terminal.cols));
+  const row = Math.floor((clientY - r.top) / (r.height / terminal.rows)) + dy;
+  if (col < 0 || col >= terminal.cols || row < 0 || row >= terminal.rows) return null;
+  const buf = terminal.buffer.active;
+  const y = buf.viewportY + row;
+  const rows = [];
+  let at = 0, index = 0;
+  for (let ly = Math.max(0, y - TERM_LINK_ROWS); ly <= y + TERM_LINK_ROWS; ly++) {
+    const line = buf.getLine(ly);
+    if (!line) break;
+    let text = '';
+    for (let x = 0; x < line.length; x++) {
+      const cell = line.getCell(x);
+      if (!cell.getWidth()) continue; // 全角文字の右半分
+      if (ly === y && x <= col) index = text.length;
+      text += cell.getChars() || ' ';
+    }
+    if (ly === y) at = rows.length;
+    const last = line.getCell(line.length - 1);
+    rows.push({ text, wrapped: line.isWrapped, full: !last.getWidth() || last.getChars().trim() !== '' });
+  }
+  return { rows, at, index };
+}
+
 // transport/ws.js からの通知
 bus.on('ws:pane_snapshot', e => {
   if (e.detail.target === state.currentPane) {
