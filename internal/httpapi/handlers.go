@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/BambooTuna/tmuxui/internal/backend"
 	"github.com/BambooTuna/tmuxui/internal/claudecmds"
@@ -167,6 +168,35 @@ func (s *Server) handleCreateWorktree(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeResult(w, b.NewWorktree(native, body.Branch))
+}
+
+// handleHost は端末に出ているパスをタップしたときの「配って開く」。セッションに新しいタブを作って
+// command(既定は serve <path>)を走らせ、表示されたURLを返す。commandが失敗したときは200のまま
+// {"error": ...}で理由を返す(リクエスト自体は通っており、失敗したのは走らせたコマンドのため)。
+func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
+	name, _ := url.PathUnescape(r.PathValue("name"))
+	b, native, ok := s.resolve(w, name, "invalid name")
+	if !ok {
+		return
+	}
+	var body struct {
+		Command string `json:"command"`
+		Cwd     string `json:"cwd"`
+	}
+	// 制御文字は通さない: 改行はpaneへの入力ではEnterになり、1行のつもりのコマンドが複数に割れる。
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Command) == "" ||
+		strings.ContainsFunc(body.Command+body.Cwd, unicode.IsControl) {
+		http.Error(w, "invalid command", http.StatusBadRequest)
+		return
+	}
+	res := map[string]string{}
+	if u, err := b.RunForURL(native, body.Cwd, body.Command); err != nil {
+		res["error"] = err.Error()
+	} else {
+		res["url"] = u
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(res)
 }
 
 func (s *Server) handleKillWindow(w http.ResponseWriter, r *http.Request) {

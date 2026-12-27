@@ -29,6 +29,9 @@ const (
 	herdrRequestTimeout        = 5 * time.Second
 	herdrSubscribePollInterval = 400 * time.Millisecond
 	herdrTopologyPollInterval  = 2 * time.Second
+	// herdrRunForURLTimeout はRunForURLがURLの表示を待つ上限。
+	herdrRunForURLTimeout = 10 * time.Second
+	herdrRunForURLPoll    = 300 * time.Millisecond
 	// herdrMaxConsecutiveENXIO はDialでENXIO(No such device or address)が連続してこの回数
 	// 発生したらプロセスを終了させる閾値。Docker bind mountでホスト側socketが再作成された
 	// ときにコンテナ内のinodeが古いまま固定される問題は、mount namespaceごと作り直す(=
@@ -816,6 +819,73 @@ func (b *HerdrBackend) NewWindow(sessionName, windowName string) error {
 		params["label"] = windowName
 	}
 	return b.client.call("tab.create", params, nil)
+}
+
+// RunForURLがcommandの出力の範囲を知るための目印。打ち込む行では tmuxui-host-”start のように途中へ
+// 空の引用符を挟むので、目印そのものの綴りは画面に残る入力行には現れず、echoの出力にだけ現れる。
+const (
+	runStartMark  = "tmuxui-host-start"
+	runFailedMark = "tmuxui-host-failed"
+)
+
+var runURLRe = regexp.MustCompile(`https?://[^\s"'<>]+`)
+
+// RunForURL はworkspaceに新しいタブを作ってcommandを走らせ、出力に最初に現れたURLを返す。
+// tmuxui自身で実行しないのは、Dockerで動かすとホストのコマンドもパスもコンテナの外にあるため
+// (herdrのpaneはホストのシェルで動く)。成功したらタブは残し、commandの終了(&& exit)と一緒に
+// 閉じる。URLが出なかったときはタブを閉じて、commandの最後の出力をエラーにする。
+func (b *HerdrBackend) RunForURL(sessionName, cwd, command string) (string, error) {
+	var created struct {
+		Tab struct {
+			TabID string `json:"tab_id"`
+		} `json:"tab"`
+		RootPane struct {
+			PaneID string `json:"pane_id"`
+		} `json:"root_pane"`
+	}
+	params := map[string]interface{}{"workspace_id": sessionName, "label": "serve", "focus": false}
+	if cwd != "" {
+		params["cwd"] = cwd
+	}
+	if err := b.client.call("tab.create", params, &created); err != nil {
+		return "", err
+	}
+	fail := func(err error) (string, error) {
+		b.client.call("tab.close", map[string]string{"tab_id": created.Tab.TabID}, nil)
+		return "", err
+	}
+	if err := b.client.call("pane.send_text", map[string]interface{}{
+		"pane_id": created.RootPane.PaneID, "text": "echo tmuxui-host-''start; " + command + " && exit || echo tmuxui-host-''failed\n",
+	}, nil); err != nil {
+		return fail(err)
+	}
+	for deadline := time.Now().Add(herdrRunForURLTimeout); time.Now().Before(deadline); time.Sleep(herdrRunForURLPoll) {
+		// recent_unwrappedで読む: 通常のrecentはpane幅で行を切るため、長いURLが途中で切れる。
+		var res herdrReadResult
+		if err := b.client.call("pane.read", map[string]interface{}{
+			"pane_id": created.RootPane.PaneID, "source": "recent_unwrapped", "lines": 200, "format": "text", "strip_ansi": true,
+		}, &res); err != nil {
+			return fail(err)
+		}
+		// 開始の目印より後ろだけを見る: シェル起動時の案内や入力行に出たURLを拾わないため。
+		_, out, started := strings.Cut(res.Read.Text, runStartMark)
+		if !started {
+			continue
+		}
+		if out, _, failed := strings.Cut(out, runFailedMark); failed {
+			// 目印の直前の行がcommandの最後の出力(エラーメッセージ)
+			lines := strings.Split(strings.TrimSpace(out), "\n")
+			msg := strings.Join(strings.Fields(lines[len(lines)-1]), " ")
+			if msg == "" {
+				msg = "コマンドが失敗しました"
+			}
+			return fail(errors.New(msg))
+		}
+		if u := runURLRe.FindString(out); u != "" {
+			return strings.TrimRight(u, ".,;:)]"), nil
+		}
+	}
+	return fail(errors.New("URL が表示されませんでした"))
 }
 
 // NewWorktree はworkspace_id配下のリポジトリにbranchという名前のworktreeを新規作成する。

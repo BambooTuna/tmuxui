@@ -121,3 +121,76 @@ function notifiedPaneTarget(href, at, now) {
     return null;
   }
 }
+
+// ===== 端末に出ている URL / パス =====
+// 端末の1行から、タップで開ける URL とパスを取り出す。herdr の pane.read はリンクの印(OSC 8)を
+// 運ばず、色もパス専用ではない(Claude Code のコード表記と同じ色)ので、文字の並びだけで決める。
+// 使う文字は ASCII に限る: 日本語の文にじかに続くもの(「…/a.md）。」)をそこで切るためと、
+// パスをシェルのコマンドにするので記号を入れないため。URL を先に取り、その内側はパスにしない。
+const LINK_RE = /https?:\/\/[\w\-.~:/?#[\]@!$&'()*+,;=%]+|[\w\-.+@~]*\/[\w\-.+@/]*/g;
+
+function findLinks(text) {
+  const links = [];
+  for (const m of text.matchAll(LINK_RE)) {
+    const url = m[0].startsWith('http');
+    let s = m[0];
+    // 文末の句読点と、開きの無い閉じ括弧は文のほうのもの
+    for (;;) {
+      const c = s[s.length - 1];
+      const closer = url && ((c === ')' && !s.includes('(')) || (c === ']' && !s.includes('[')));
+      if (!closer && !(url ? '.,;:!?\'"' : '.').includes(c || ' ')) break;
+      s = s.slice(0, -1);
+    }
+    if (!url) {
+      // 日本語名を含むパス(「資料/notes/10_概要.md」)は ASCII の所で切れて別のパスに見える。
+      // 日本語の文字にじかに続く「/…」と、日本語の文字がじかに続く拡張子なしのものは、その切れ端。
+      // ponytail: 文にじかに続く絶対パス(「結果は/tmp/a.md」)と、文がじかに続く拡張子なしのパス
+      // (「~/backup/にあります」)も切れ端と見分けられず拾わない。
+      // 困るなら日本語名のパスそのものを拾えるようにする(文字種を広げ、文との境目の決め方を足す)。
+      const jp = c => /[\p{L}\p{N}]/u.test(c || '');
+      if (s[0] === '/' && jp(text[m.index - 1])) continue;
+      if (jp(text[m.index + s.length]) && !/\.[A-Za-z]\w*$/.test(s)) continue;
+      if (!isPathLike(s)) continue;
+    }
+    links.push({ start: m.index, end: m.index + s.length, kind: url ? 'url' : 'path', text: s });
+  }
+  return links;
+}
+
+function isPathLike(s) {
+  if (s.includes('//') || s.includes('...')) return false; // 「/.../overview」は省略の表記
+  return /^~\/./.test(s) ||            // ~/x
+    /^\.\.?\/./.test(s) ||             // ./x ../x
+    /^\/[^/]+\/./.test(s) ||           // /a/b (「/clear」のような1語は除く)
+    // 相対パスは英字で始まる拡張子つきだけ (and/or・2026/12/26・v1.2/v1.3 を除く)
+    /^[\w@.][^/]*\/.*\.[A-Za-z]\w*$/.test(s);
+}
+
+// タップした位置のリンクを返す。rows は端末の行(上から順。render/xterm-view.js の termRowsAt が作る)、
+// at はタップした行、index はその行の中の文字位置(1文字ぶん左右に甘くする)。
+//  - URL は折り返しをまたいでつなぐ: 右端まで埋まった行(full)の次の行と、xterm.js が折り返した行
+//    (wrapped)は前の行の続きとみなす。herdr は pane 幅で切った行を改行つきで返すので、wrapped
+//    だけでは分からない。
+//    ponytail: アプリが字下げして折り返した続き(Claude Code の箇条書き等)はつながらず、1行目までの
+//    URL を開く。困るなら「次の行の字下げを飛ばして URL の文字が続くならつなぐ」を cont に足す。
+//  - パスはつながない: 右プロンプトで右端が埋まった行の、次の行頭のパスを巻き込んでしまうため。
+function linkAt(rows, at, index, canHost) {
+  const cont = i => i > 0 && i < rows.length && (rows[i].wrapped || rows[i - 1].full);
+  let top = at, bottom = at;
+  while (cont(top)) top--;
+  while (cont(bottom + 1)) bottom++;
+  const join = (from, to) => rows.slice(from, to).map(r => r.text).join('');
+  const before = join(top, at);
+  const pick = (text, i, kind) => findLinks(text).find(l => l.kind === kind && i >= l.start - 1 && i <= l.end);
+  return pick(before + join(at, bottom + 1), before.length + index, 'url') ||
+    (canHost && pick(rows[at].text, index, 'path')) || null;
+}
+
+// パスをホストするコマンド(確認モーダルの初期値。その場で書き換えられる)。
+// 端末の文字は信用できない入力なので、必ず単一引用符で包んでからシェルに渡す。
+// ~/ だけは引用符の外に残し、シェルにホームへ展開させる。
+const HOST_COMMAND = 'serve';
+function hostCommand(path) {
+  const q = s => `'${s.replace(/'/g, "'\\''")}'`;
+  return `${HOST_COMMAND} ${path.startsWith('~/') ? '~/' + q(path.slice(2)) : q(path)}`;
+}

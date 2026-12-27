@@ -50,6 +50,7 @@ type fakeBackend struct {
 		target     string
 		horizontal bool
 	}
+	runCommands      []string
 	newWorktreeErr   error
 	newWorktreeCalls []struct {
 		sessionName string
@@ -77,7 +78,7 @@ func (f *fakeBackend) SendKeys(target, keys string) error {
 	}
 	return nil
 }
-func (f *fakeBackend) SendRaw(string, string) error { return nil }
+func (f *fakeBackend) SendRaw(string, string) error       { return nil }
 func (f *fakeBackend) Resize(string, int, int) error      { return nil }
 func (f *fakeBackend) NewSession(string, string) error    { return nil }
 func (f *fakeBackend) KillSession(string) error           { return f.killErr }
@@ -104,6 +105,10 @@ func (f *fakeBackend) NewWorktree(sessionName, branch string) error {
 		branch      string
 	}{sessionName, branch})
 	return f.newWorktreeErr
+}
+func (f *fakeBackend) RunForURL(sessionName, cwd, command string) (string, error) {
+	f.runCommands = append(f.runCommands, command)
+	return "http://host.example:8000/a.md", nil
 }
 func (f *fakeBackend) OnTopologyChange(func())               {}
 func (f *fakeBackend) ValidTarget(s string) bool             { return s != "" }
@@ -356,5 +361,37 @@ func TestHandlePaneKeysMalformedBodyIsBadRequest(t *testing.T) {
 
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", w.Code)
+	}
+}
+
+func TestHandleHostRunsCommandAndReturnsURL(t *testing.T) {
+	be := &fakeBackend{}
+	s := newTestServer(t, be)
+
+	w := httptest.NewRecorder()
+	s.handleHost(w, newReq(t, "POST", "/api/sessions/x/host", `{"command":"serve 'a.md'","cwd":"/repo"}`, map[string]string{"name": "tmux:main"}))
+
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"url":"http://host.example:8000/a.md"`) {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+	if len(be.runCommands) != 1 || be.runCommands[0] != "serve 'a.md'" {
+		t.Errorf("runCommands = %q", be.runCommands)
+	}
+}
+
+// 改行はpaneへの入力ではEnterになる。1行のつもりのコマンドに2つ目を紛れ込ませない。
+func TestHandleHostRejectsControlCharacters(t *testing.T) {
+	be := &fakeBackend{}
+	s := newTestServer(t, be)
+
+	for _, body := range []string{`{"command":"serve a\nrm -rf x"}`, `{"command":"serve a","cwd":"/r\n"}`, `{"command":" "}`, `{bad`} {
+		w := httptest.NewRecorder()
+		s.handleHost(w, newReq(t, "POST", "/api/sessions/x/host", body, map[string]string{"name": "tmux:main"}))
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("body %s: status = %d, want 400", body, w.Code)
+		}
+	}
+	if len(be.runCommands) != 0 {
+		t.Errorf("command must not run, got %q", be.runCommands)
 	}
 }

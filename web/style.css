@@ -1584,6 +1584,7 @@ button, input, textarea {
   font-size: 14px;
   color: var(--text);
   margin-bottom: 16px;
+  overflow-wrap: anywhere; /* 空白の無い長いURLを折り返す */
 }
 
 .modal-input {
