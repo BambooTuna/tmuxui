@@ -9,17 +9,25 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/BambooTuna/tmuxui/internal/backend/herdr"
 )
 
 const (
 	transcriptTail = 512 << 10 // 確認中の tool 呼び出しは transcript の末尾だけ読む
-	maxToolJSON    = 8000
+	// 確認中の tool 呼び出しを判断に渡す上限 (文字数)。heredoc でスクリプトを書くコマンドは 2 万字を超える。
+	// 途中で切ると、全文が取れているのに「全体を確認できない」として本人待ちになる
+	maxToolJSON = 40000
+	// subagent の transcript のうち、いま動いているものと見なす更新時刻の幅
+	subagentFresh = 10 * time.Minute
+	// subagent の呼び出しを「画面に出ている確認のもの」と見なすのに要る、一致した行の合計の長さ
+	minScreenLine = 12
 	// 判断に渡す発言の量 (文字数)。収まる限り全部渡す。「これは聞かなくていい」のような途中の発言が
 	// 後の判断に効くため。超えるときだけ、最初の依頼 (作業の目的) と直近を残して間を捨てる
-	maxRequestsLen = 8000
-	maxRequestLen  = 1500
+	// 1 件の上限は、他のエージェントが起こしたセッションの依頼文 (作業の範囲そのもの。長いもので 7500 字) が切れない長さにする
+	maxRequestsLen = 24000
+	maxRequestLen  = 8000
 	requestsHead   = 2
 )
 
@@ -127,17 +135,91 @@ func clip(s string) string {
 
 // pendingTool は Claude Code の transcript から、まだ結果が返っていない tool 呼び出しの全文を取る。
 // 確認画面は長いコマンドを「… N more lines」と省略するため、画面だけでは中身を判断しきれない。
-// 確認中の呼び出しが transcript にまだ書かれていないこともある (並列の呼び出しは、応答全体が
-// 終わるまで書かれない)。そのとき直前の、もう済んだ呼び出しを返すと別の操作で判断してしまうので、
-// 結果が付いた呼び出しは返さない。Claude 以外や transcript が見つからないときも空を返す。
-func (m *Manager) pendingTool(a herdr.Agent) string {
+// 確認中の呼び出しが transcript にまだ書かれていないこともある。そのとき直前の、もう済んだ呼び出しを返すと
+// 別の操作で判断してしまうので、結果が付いた呼び出しは返さない。Claude 以外や transcript が見つからないときも空を返す。
+// subagent の中の呼び出しは本体の transcript には書かれず、<session>/subagents/agent-*.jsonl にある。
+// いま動いている subagent の分は、画面のコマンド欄と合うものだけを合わせて返す。subagent が並んで動いていると、確認と
+// 関係ない呼び出しも結果待ちのまま残る。それを返すと、確認中の全文が取れていないのに「取れた」ことになる。
+// full は、返した文が呼び出しの全文か (1 つも取れないときと、長さの上限で切ったときは false)。
+func (m *Manager) pendingTool(a herdr.Agent, screen string) (text string, full bool) {
 	path := m.transcriptPath(a)
 	if path == "" {
-		return ""
+		return "", false
 	}
+	pending := pendingUses(path) // 長さの上限で切れるのは後ろなので、本体を先に置く
+	block := commandBlock(screen)
+	subs, _ := filepath.Glob(filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents", "agent-*.jsonl"))
+	for _, p := range subs {
+		// 途中で止められた subagent には、結果の無い呼び出しが残り続ける。最近書かれたものだけを見る
+		if st, err := os.Stat(p); err == nil && m.now().Sub(st.ModTime()) < subagentFresh {
+			for _, u := range pendingUses(p) {
+				if explains(u, block) {
+					pending = append(pending, u)
+				}
+			}
+		}
+	}
+	if len(pending) == 0 {
+		return "", false
+	}
+	b, _ := json.Marshal(pending)
+	if r := []rune(string(b)); len(r) > maxToolJSON {
+		return string(r[:maxToolJSON]) + "\n…(長さの上限で、ここから先は省略)", false
+	}
+	return string(b), true
+}
+
+type toolUse struct {
+	ID    string          `json:"-"`
+	Tool  string          `json:"tool"`
+	Input json.RawMessage `json:"input"`
+}
+
+// commandBlock は、確認画面に出ているコマンドの行 (枠線を外したもの)。Claude Code の確認はコマンドを点線 (╌) で挟んで出す。
+// 長いコマンドは下の端だけが見えるので、下の点線から上へたどる。点線が無い画面 (別のエージェントや別の tool) では空。
+func commandBlock(screen string) []string {
+	lines := strings.Split(screen, "\n")
+	end := len(lines) - 1
+	for ; end >= 0 && !strings.HasPrefix(strings.TrimSpace(lines[end]), "╌╌╌"); end-- {
+	}
+	var out []string
+	for i := end - 1; i >= 0; i-- {
+		l := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(l, "╌╌╌") {
+			break
+		}
+		if l = strings.TrimSpace(strings.TrimPrefix(l, "│")); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// explains は、画面に出ているコマンドの行がすべて、その呼び出しのコマンドに含まれるかを見る。
+// 1 行でも合わなければ別の呼び出しと見なす (全文が取れていないのに「取れた」ことにしないため、厳しい側に倒す)。
+// ponytail: Bash のコマンドだけを照らす。subagent の Write / Edit の確認は対象外で、画面だけの判断になる
+func explains(u toolUse, block []string) bool {
+	var in struct {
+		Command string `json:"command"`
+	}
+	json.Unmarshal(u.Input, &in)
+	matched := 0
+	for _, line := range block {
+		if !strings.Contains(in.Command, line) {
+			return false
+		}
+		matched += len([]rune(line))
+	}
+	return matched >= minScreenLine
+}
+
+// pendingUses は transcript 1 つの末尾から、結果が返っていない tool 呼び出しを取る。
+// subagent に仕事を渡す呼び出し (Agent) は除く。subagent が動いている間ずっと結果が無いままで、確認が出ている操作でもない。
+// 残すと、確認中の呼び出しがまだ書かれていないのに「取れた」ことになる。
+func pendingUses(path string) []toolUse {
 	f, err := os.Open(path)
 	if err != nil {
-		return ""
+		return nil
 	}
 	defer f.Close()
 	if st, err := f.Stat(); err == nil && st.Size() > transcriptTail {
@@ -145,12 +227,7 @@ func (m *Manager) pendingTool(a herdr.Agent) string {
 	}
 	data, _ := io.ReadAll(f)
 
-	type use struct {
-		ID    string          `json:"-"`
-		Tool  string          `json:"tool"`
-		Input json.RawMessage `json:"input"`
-	}
-	var uses []use
+	var uses []toolUse
 	done := map[string]bool{}
 	for _, line := range strings.Split(string(data), "\n") {
 		var entry struct {
@@ -174,25 +251,18 @@ func (m *Manager) pendingTool(a herdr.Agent) string {
 		// 同じ id でもう一度書かれていて、読む範囲の外に結果がある古い呼び出しを拾ってしまう。
 		for _, b := range blocks {
 			switch {
-			case entry.Type == "assistant" && b.Type == "tool_use":
-				uses = append(uses, use{b.ID, b.Name, b.Input})
+			case entry.Type == "assistant" && b.Type == "tool_use" && b.Name != "Agent" && b.Name != "Task":
+				uses = append(uses, toolUse{b.ID, b.Name, b.Input})
 			case entry.Type == "user" && b.Type == "tool_result":
 				done[b.ToolUseID] = true
 			}
 		}
 	}
-	var pending []use
+	var pending []toolUse
 	for _, u := range uses {
 		if !done[u.ID] {
 			pending = append(pending, u)
 		}
 	}
-	if len(pending) == 0 {
-		return ""
-	}
-	b, _ := json.Marshal(pending)
-	if r := []rune(string(b)); len(r) > maxToolJSON {
-		return string(r[:maxToolJSON])
-	}
-	return string(b)
+	return pending
 }

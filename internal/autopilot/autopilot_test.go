@@ -196,7 +196,7 @@ func TestPendingToolReadsTranscript(t *testing.T) {
 	a := writeTranscript(t, m, "sid1",
 		fmt.Sprintf(useLine, "t1", "rm -rf build"),
 		`{"type":"user","message":{"role":"user","content":"x"}}`)
-	if got := m.pendingTool(a); !strings.Contains(got, "rm -rf build") {
+	if got, full := m.pendingTool(a, ""); !strings.Contains(got, "rm -rf build") || !full {
 		t.Fatalf("got %q", got)
 	}
 }
@@ -211,7 +211,7 @@ func TestPendingToolReturnsAllUnresolvedParallelCalls(t *testing.T) {
 		fmt.Sprintf(useLine, "t2", "pnpm test"),
 		fmt.Sprintf(resultLine, "t2"),
 		fmt.Sprintf(useLine, "t3", "git status"))
-	got := m.pendingTool(a)
+	got, _ := m.pendingTool(a, "")
 	if !strings.Contains(got, "firebase delete users") || !strings.Contains(got, "git status") {
 		t.Fatalf("結果の無い呼び出しが欠けている: %q", got)
 	}
@@ -228,7 +228,7 @@ func TestPendingToolIgnoresResolvedCalls(t *testing.T) {
 		fmt.Sprintf(resultLine, "t1"),
 		fmt.Sprintf(blobLine, "t0", "old command outside the tail"), // 結果は読む範囲の外
 		fmt.Sprintf(blobLine, "t1", "gh pr merge 3"))
-	if got := m.pendingTool(a); got != "" {
+	if got, full := m.pendingTool(a, ""); got != "" || full {
 		t.Fatalf("got %q", got)
 	}
 }
@@ -286,12 +286,12 @@ func TestSessionRequestsKeepsOnlyOwnerMessages(t *testing.T) {
 
 func TestFitRequestsKeepsFirstAndLatest(t *testing.T) {
 	var msgs []string
-	for i := 0; i < 40; i++ {
+	for i := 0; i < 80; i++ {
 		msgs = append(msgs, fmt.Sprintf("m%02d %s", i, strings.Repeat("あ", 400)))
 	}
 	out := fitRequests(msgs)
 	joined := strings.Join(out, "\n")
-	if !strings.HasPrefix(out[0], "m00") || !strings.HasPrefix(out[1], "m01") || !strings.HasPrefix(out[len(out)-1], "m39") ||
+	if !strings.HasPrefix(out[0], "m00") || !strings.HasPrefix(out[1], "m01") || !strings.HasPrefix(out[len(out)-1], "m79") ||
 		!strings.Contains(out[2], "中略") || len([]rune(joined)) > maxRequestsLen+100 {
 		t.Fatalf("len=%d first=%.3s third=%s last=%.3s", len([]rune(joined)), out[0], out[2], out[len(out)-1])
 	}
@@ -315,11 +315,14 @@ func TestRequestedApprovalNeedsOwnerQuote(t *testing.T) {
 		{"根拠が空", Request{Requests: reqs}, Decision{Decision: "approve", Basis: "requested"}, "escalate"},
 		{"根拠が短すぎる", Request{Requests: reqs}, Decision{Decision: "approve", Basis: "requested", RequestQuote: "いいよ"}, "escalate"},
 		{"発言が取れない", Request{}, ok, "escalate"},
-		{"他のエージェントが依頼したセッション", Request{Requests: reqs, Delegated: true}, ok, "escalate"},
+		{"他のエージェントが起こしたセッションは、依頼文を作業範囲の根拠にする", Request{Requests: reqs, Delegated: true}, ok, "approve"},
+		{"他のエージェントの依頼文は、名指しの依頼の根拠にしない", Request{Requests: reqs, Delegated: true}, Decision{Decision: "approve", Basis: "named", Keys: []string{"1"}, RequestQuote: "PR作っていいよ"}, "escalate"},
+		{"他のエージェントが起こしたセッションでも、根拠が依頼文に無ければ通さない", Request{Requests: reqs, Delegated: true}, Decision{Decision: "approve", Basis: "requested", RequestQuote: "開発 DB は作り直してよい"}, "escalate"},
 		{"無条件の承認は発言を求めない", Request{}, Decision{Decision: "approve", Basis: "always", Keys: []string{"1"}}, "approve"},
 		{"名指しの依頼が要る操作も、根拠が無ければ通さない", Request{Requests: reqs}, Decision{Decision: "approve", Basis: "named", RequestQuote: "force push しておいて"}, "escalate"},
 		{"名指しの依頼が発言にある", Request{Requests: reqs}, Decision{Decision: "approve", Basis: "named", Keys: []string{"1"}, RequestQuote: "PR作っていいよ"}, "approve"},
 		{"本人待ちはそのまま", Request{Requests: reqs}, Decision{Decision: "escalate", Basis: "requested"}, "escalate"},
+		{"本人に回す扱いと見たのに承認、は通さない", Request{Requests: reqs}, Decision{Decision: "approve", Basis: "owner", Keys: []string{"1"}}, "escalate"},
 	}
 	for _, c := range cases {
 		if got := requireRequest(c.req, c.d); got.Decision != c.want || (c.want == "escalate" && len(got.Keys) != 0) {
@@ -383,5 +386,141 @@ func TestTextsDefaultAndRoundTrip(t *testing.T) {
 	}
 	if got := m.Texts(); got != want {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+// subagent の中の tool 呼び出しは本体の transcript に無い。subagents/ の記録から拾い、Agent 呼び出し自体は返さない
+func TestPendingToolReadsSubagentTranscript(t *testing.T) {
+	m, _ := newTestManager(t, &fakeAgents{}, &fakeJudge{}, Settings{})
+	agentCall := `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"a1","name":"Agent","input":{"prompt":"spec を直して"}}]}}`
+	a := writeTranscript(t, m, "sid6", agentCall)
+	if got, _ := m.pendingTool(a, ""); got != "" {
+		t.Fatalf("Agent 呼び出しだけのときは空: %q", got)
+	}
+	dir := filepath.Join(m.home, ".claude", "projects", "proj", "sid6", "subagents")
+	os.MkdirAll(dir, 0o700)
+	os.WriteFile(filepath.Join(dir, "agent-x.jsonl"), []byte(fmt.Sprintf(useLine, "s1", "rm -f _scratch-inspect.ts")+"\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "agent-y.jsonl"), []byte(fmt.Sprintf(useLine, "s2", "pnpm vitest run shard")+"\n"), 0o600) // 並んで動く別の subagent
+	os.WriteFile(filepath.Join(dir, "agent-old.jsonl"), []byte(fmt.Sprintf(useLine, "s0", "rm -f _scratch-inspect.ts")+"\n"), 0o600)
+	old := time.Now().Add(-time.Hour)
+	os.Chtimes(filepath.Join(dir, "agent-old.jsonl"), old, old)
+	dash := strings.Repeat("╌", 40)
+	got, full := m.pendingTool(a, "Bash command\n"+dash+"\n │ rm -f _scratch-inspect.ts\n"+dash+"\nDo you want to proceed?")
+	if strings.Count(got, "_scratch-inspect.ts") != 1 || strings.Contains(got, "vitest") || strings.Contains(got, "spec を直して") || !full {
+		t.Fatalf("got %q", got)
+	}
+	// 画面のコマンド欄に、その呼び出しに無い行が 1 つでもあれば、別の呼び出しと見なす
+	if got, _ := m.pendingTool(a, dash+"\n │ rm -f _scratch-inspect.ts\n │ rm -rf ~/work\n"+dash); got != "" {
+		t.Fatalf("合わない行があるのに拾った: %q", got)
+	}
+	// 点線の無い画面 (コマンド欄を読み取れない) では拾わない
+	if got, _ := m.pendingTool(a, "rm -f _scratch-inspect.ts\nDo you want to proceed?"); got != "" {
+		t.Fatalf("コマンド欄が無いのに拾った: %q", got)
+	}
+}
+
+// 並んで動く subagent の、確認と関係ない呼び出しを「全文が取れた」ことにしない。画面が省略されていれば本人に回す
+func TestUnrelatedSubagentCallDoesNotCountAsFullText(t *testing.T) {
+	ag := &fakeAgents{agents: []herdr.Agent{blocked("w1:p1", 1)}, screen: "cat > gen.py <<EOF\n↑ 39 more lines\nDo you want to proceed?"}
+	j := &fakeJudge{d: Decision{Decision: "approve", Basis: "always", Keys: []string{"1"}}}
+	m, n := newTestManager(t, ag, j, Settings{Enabled: true})
+	now := time.Now()
+	m.now = func() time.Time { return now }
+	ag.agents[0] = writeTranscript(t, m, "sid10", `{"type":"user","message":{"role":"user","content":"x"}}`)
+	dir := filepath.Join(m.home, ".claude", "projects", "proj", "sid10", "subagents")
+	os.MkdirAll(dir, 0o700)
+	os.WriteFile(filepath.Join(dir, "agent-y.jsonl"), []byte(fmt.Sprintf(useLine, "s2", "pnpm vitest run shard")+"\n"), 0o600)
+	m.tick(context.Background())
+	now = now.Add(toolWait + time.Second)
+	m.tick(context.Background())
+	if len(ag.sent) != 0 || len(n.msgs) != 1 || !strings.Contains(n.msgs[0].Title, "判断待ち") || j.got.PendingTool != "" {
+		t.Fatalf("sent=%v msgs=%+v tool=%q", ag.sent, n.msgs, j.got.PendingTool)
+	}
+}
+
+// 2 万字を超える heredoc のコマンドも、途中で切らずに判断へ渡す
+func TestPendingToolKeepsLongCommand(t *testing.T) {
+	m, _ := newTestManager(t, &fakeAgents{}, &fakeJudge{}, Settings{})
+	a := writeTranscript(t, m, "sid7", fmt.Sprintf(useLine, "t1", strings.Repeat("x", 21000)+" rm old.tsx"))
+	if got, full := m.pendingTool(a, ""); !strings.Contains(got, "rm old.tsx") || !full {
+		t.Fatalf("末尾が切れている (len=%d)", len(got))
+	}
+}
+
+// 上限を超えて切った呼び出しは「全文が取れた」ことにしない。画面が省略されていれば本人に回す
+func TestClippedToolIsNotFullText(t *testing.T) {
+	ag := &fakeAgents{agents: []herdr.Agent{blocked("w1:p1", 1)}, screen: "rm a\n↑ 900 more lines\nDo you want to proceed?"}
+	j := &fakeJudge{d: Decision{Decision: "approve", Basis: "always", Keys: []string{"1"}}}
+	m, n := newTestManager(t, ag, j, Settings{Enabled: true})
+	now := time.Now()
+	m.now = func() time.Time { return now }
+	ag.agents[0] = writeTranscript(t, m, "sid11", fmt.Sprintf(useLine, "t1", strings.Repeat("x", maxToolJSON+10)+" rm -rf ~"))
+	m.tick(context.Background())
+	now = now.Add(toolWait + time.Second)
+	m.tick(context.Background())
+	if len(ag.sent) != 0 || len(n.msgs) != 1 || !strings.Contains(n.msgs[0].Title, "判断待ち") || strings.Contains(j.got.PendingTool, "rm -rf ~") {
+		t.Fatalf("sent=%v msgs=%+v", ag.sent, n.msgs)
+	}
+}
+
+// 画面で省略されていて全文がまだ書かれていないときは、判断せずに待つ。書かれたら、その全文で判断する
+func TestTruncatedScreenWaitsForTranscript(t *testing.T) {
+	ag := &fakeAgents{agents: []herdr.Agent{blocked("w1:p1", 1)}, screen: "rm a\n↑ 39 more lines\nDo you want to proceed?", clearsOn: true}
+	j := &fakeJudge{d: Decision{Decision: "approve", Basis: "always", Keys: []string{"1"}}}
+	m, n := newTestManager(t, ag, j, Settings{Enabled: true})
+	now := time.Now()
+	m.now = func() time.Time { return now }
+	ag.agents[0] = writeTranscript(t, m, "sid8", `{"type":"user","message":{"role":"user","content":"x"}}`)
+
+	m.tick(context.Background())
+	if j.calls != 0 || len(n.msgs) != 0 || m.lastErr != "" {
+		t.Fatalf("待たずに判断した: calls=%d msgs=%+v err=%q", j.calls, n.msgs, m.lastErr)
+	}
+	writeTranscript(t, m, "sid8", fmt.Sprintf(useLine, "t1", "cat > f <<EOF ... EOF; rm a"))
+	m.tick(context.Background())
+	if j.calls != 1 || !strings.Contains(j.got.PendingTool, "rm a") || len(ag.sent) != 1 {
+		t.Fatalf("全文で判断していない: calls=%d tool=%q sent=%v", j.calls, j.got.PendingTool, ag.sent)
+	}
+}
+
+// 待っても全文が書かれないときは、上限を過ぎたら本人に回す (黙って止まり続けない)
+func TestTruncatedScreenEscalatesAfterWait(t *testing.T) {
+	ag := &fakeAgents{agents: []herdr.Agent{blocked("w1:p1", 1)}, screen: "rm a\n↑ 39 more lines\nDo you want to proceed?"}
+	j := &fakeJudge{d: Decision{Decision: "approve", Basis: "always", Keys: []string{"1"}}}
+	m, n := newTestManager(t, ag, j, Settings{Enabled: true})
+	now := time.Now()
+	m.now = func() time.Time { return now }
+	ag.agents[0] = writeTranscript(t, m, "sid9", `{"type":"user","message":{"role":"user","content":"x"}}`)
+	m.tick(context.Background())
+	now = now.Add(toolWait + time.Second)
+	m.tick(context.Background())
+	if len(ag.sent) != 0 || len(n.msgs) != 1 || !strings.Contains(n.msgs[0].Title, "判断待ち") {
+		t.Fatalf("sent=%v msgs=%+v", ag.sent, n.msgs)
+	}
+}
+
+// 実際の確認画面の形 (長いコマンドは下の端だけが見え、上は「↑ N more lines」で隠れる)
+const longDialog = ` │ line 69 probe
+ │ line 70 probe
+ │ EOF
+ │ rm /tmp/ap-replay/probe4
+ │ wc -l /tmp/ap-replay/long.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Rule Bash(rm:*) from user settings overrides auto mode.
+ /permissions to let auto mode decide
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and allow access to /tmp/ap-replay and cat commands
+   3. No
+ ↑ 39 more lines
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel`
+
+// 実際の確認画面から、コマンド欄の行を取り出す (枠線と空行は外す)
+func TestCommandBlockFromRealDialog(t *testing.T) {
+	got := strings.Join(commandBlock(longDialog), "|")
+	if got != "wc -l /tmp/ap-replay/long.txt|rm /tmp/ap-replay/probe4|EOF|line 70 probe|line 69 probe" {
+		t.Fatalf("got %q", got)
 	}
 }

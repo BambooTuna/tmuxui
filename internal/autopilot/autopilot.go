@@ -14,6 +14,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -41,6 +42,8 @@ const (
 	judgeTimeout = 60 * time.Second
 	// 根拠として書き写された発言の最短の長さ。「はい」のような、どこにでもある言葉を根拠にさせない
 	minQuoteLen = 5
+	// 画面で省略された確認について、tool 呼び出しの全文が transcript に書かれるのを待つ上限
+	toolWait = 20 * time.Second
 	// 同じ確認で続けて失敗したら 1 回だけ知らせる回数
 	failNotifyAt = 3
 	maxEvents    = 50
@@ -69,8 +72,8 @@ type Request struct {
 	Agent       herdr.Agent
 	Screen      string
 	PendingTool string // Claude Code の transcript から取った確認待ちの tool 呼び出し全文 (取れなければ空)
-	Requests    string // このセッションで持ち主がエージェントに送った発言の抜粋 (取れなければ空)
-	Delegated   bool   // 他のエージェントが依頼文を書いたセッション (Requests は持ち主本人の言葉とは限らない)
+	Requests    string // このセッションでエージェントに送られた発言の抜粋 (取れなければ空)
+	Delegated   bool   // 他のエージェントが担当として起こしたセッション (Requests は親エージェントが書いた依頼文)
 	Approve     string
 	Deny        string
 }
@@ -141,6 +144,10 @@ type Event struct {
 	Action string   `json:"action"` // approved | denied | escalated | skipped | error
 	Keys   []string `json:"keys"`
 	Reason string   `json:"reason"`
+	// 以下は、本人待ちになった理由を後から数えるための記録
+	Basis     string `json:"basis,omitempty"`
+	Delegated bool   `json:"delegated,omitempty"`
+	Tool      bool   `json:"tool"` // 確認中の tool 呼び出しの全文を取れたか
 }
 
 type Status struct {
@@ -287,7 +294,9 @@ func (m *Manager) tick(ctx context.Context) {
 			continue
 		}
 		if err := m.handle(ctx, a, s); err != nil {
-			m.onFail(ctx, a, err)
+			if err != errToolNotYet {
+				m.onFail(ctx, a, err)
+			}
 			continue
 		}
 		m.handled[a.PaneID] = a.StateChangeSeq // 成功した確認だけ済みにする (失敗なら次周で再試行)
@@ -298,12 +307,22 @@ func (m *Manager) tick(ctx context.Context) {
 // 単なる … や ... は作業ログや長いパスの表示にも出るので、手がかりにしない (agy や Codex の確認が全部本人待ちになる)。
 var truncated = regexp.MustCompile(`(?i)\+\s?\d+ (more )?lines|\d+ more lines`)
 
+// errToolNotYet は、確認中の tool 呼び出しがまだ transcript に無いので次の周回で読み直す、という合図 (失敗には数えない)。
+var errToolNotYet = errors.New("確認中の tool 呼び出しがまだ記録されていません")
+
 func (m *Manager) handle(ctx context.Context, a herdr.Agent, s Settings) error {
 	screen, err := m.agents.ReadAgentScreen(a.PaneID)
 	if err != nil {
 		return err
 	}
-	tool := m.pendingTool(a)
+	tool, full := m.pendingTool(a, screen)
+	// 画面で省略されているのに全文がまだ transcript に無いときは、書かれるのを少し待つ (数秒遅れて書かれることがある)。
+	// ponytail: 1 つの応答に tool 呼び出しが複数あると、最初の確認に答えるまで書かれないことがあり、待っても取れない。
+	// 確実に取るには Claude Code の hook で tool の入力を受け取る
+	if !full && truncated.MatchString(screen) && m.transcriptPath(a) != "" &&
+		m.now().Sub(m.seen[key{a.PaneID, a.StateChangeSeq}]) < toolWait {
+		return errToolNotYet
+	}
 	t := m.Texts()
 	start := m.now()
 	jctx, cancel := context.WithTimeout(ctx, m.judgeTimeout)
@@ -322,12 +341,12 @@ func (m *Manager) handle(ctx context.Context, a herdr.Agent, s Settings) error {
 	}
 	d = requireRequest(req, d)
 	// 確認対象に隠れた行があり、全文も取れないなら、承認・却下せず本人へ
-	if d.Decision != "escalate" && tool == "" && truncated.MatchString(screen) {
+	if d.Decision != "escalate" && !full && truncated.MatchString(screen) {
 		d = Decision{Decision: "escalate", Reason: "確認内容が画面外で省略されていて全文を確認できませんでした。" + d.Reason}
 	}
 	if (d.Decision == "approve" || d.Decision == "deny") && len(d.Keys) > 0 {
 		if !m.stillBlocked(a) { // 判断中に本人が答えていたら何もしない
-			m.record(a, "skipped", nil, "判断中に状態が変わった")
+			m.record(a, Event{Action: "skipped", Reason: "判断中に状態が変わった"})
 			return nil
 		}
 		if err := m.agents.SendAgentKeys(a.PaneID, d.Keys); err != nil {
@@ -343,7 +362,7 @@ func (m *Manager) handle(ctx context.Context, a herdr.Agent, s Settings) error {
 			if d.RequestQuote != "" {
 				reason += fmt.Sprintf(" (根拠にした発言:「%s」)", truncate(d.RequestQuote, 80))
 			}
-			m.record(a, action, d.Keys, reason)
+			m.record(a, Event{Action: action, Keys: d.Keys, Reason: reason, Basis: d.Basis, Delegated: req.Delegated, Tool: full})
 			if s.NotifyDecisions {
 				m.notify(ctx, a, label, reason, action)
 			}
@@ -355,23 +374,30 @@ func (m *Manager) handle(ctx context.Context, a herdr.Agent, s Settings) error {
 	if reason == "" {
 		reason = d.Reason
 	}
-	m.record(a, "escalated", nil, reason)
+	m.record(a, Event{Action: "escalated", Reason: reason, Basis: d.Basis, Delegated: req.Delegated, Tool: full})
 	m.notify(ctx, a, "判断待ち", reason, "escalated")
 	return nil
 }
 
-// requireRequest は「頼まれた作業の一部だから承認」という判断に、持ち主の発言の裏付けを求める。
+// requireRequest は、判断の食い違いを承認にしないための最後の確認。
+// 「頼まれた作業の一部だから承認」という判断には、発言の裏付けを求める。
 // 画面とエージェント自身の説明だけで承認に倒れるのを防ぐ: 根拠の書き写しが、判断に渡した発言の中に
-// 実在しなければ本人へ回す。発言が取れないセッションと、他のエージェントが依頼したセッションも同じ。
+// 実在しなければ本人へ回す。発言が取れないセッションも同じ。
+// 他のエージェントが起こしたセッションの発言は、親エージェントが書いた依頼文。任された作業の範囲の根拠にはするが、
+// 名指しの依頼が要る操作 (named) の根拠にはしない。親エージェントは持ち主の代わりに許可を出せない。
 func requireRequest(req Request, d Decision) Decision {
+	// 本人に回す扱い (owner) と見たのに承認、という食い違った判断は通さない
+	if d.Decision == "approve" && d.Basis == "owner" {
+		return Decision{Decision: "escalate", Basis: d.Basis, Reason: "本人に回す扱いの操作と判断されたため、承認しません。" + d.Reason}
+	}
 	if d.Decision != "approve" || (d.Basis != "requested" && d.Basis != "named") {
 		return d
 	}
 	why := ""
 	quote := strings.Join(strings.Fields(d.RequestQuote), "")
 	switch {
-	case req.Delegated:
-		why = "他のエージェントが依頼したセッションなので、依頼の範囲内かを自動では判断しません。"
+	case req.Delegated && d.Basis == "named":
+		why = "他のエージェントが依頼したセッションなので、持ち主が名指しで頼んだ操作かを確認できません。"
 	case req.Requests == "":
 		why = "このセッションでの依頼の発言を読めないので、依頼の範囲内かを判断できません。"
 	case len([]rune(quote)) < minQuoteLen || !strings.Contains(strings.Join(strings.Fields(req.Requests), ""), quote):
@@ -389,7 +415,7 @@ func (m *Manager) onFail(ctx context.Context, a herdr.Agent, err error) {
 	m.fails[k]++
 	// 黙って失敗し続けないよう、同じ確認で続けて失敗したら 1 回だけ記録して知らせる
 	if m.fails[k] == failNotifyAt {
-		m.record(a, "error", nil, err.Error())
+		m.record(a, Event{Action: "error", Reason: err.Error()})
 		m.notify(ctx, a, "捌けず止まっています", err.Error(), "error")
 	}
 }
@@ -419,13 +445,12 @@ func (m *Manager) notify(ctx context.Context, a herdr.Agent, label, body, kind s
 	}
 }
 
-func (m *Manager) record(a herdr.Agent, action string, keys []string, reason string) {
-	if keys == nil {
-		keys = []string{}
+func (m *Manager) record(a herdr.Agent, e Event) {
+	if e.Keys == nil {
+		e.Keys = []string{}
 	}
-	e := Event{Time: m.now().Format(time.RFC3339), Pane: a.PaneID, Agent: a.Agent, Title: title(a),
-		Action: action, Keys: keys, Reason: reason}
-	log.Printf("autopilot: %s %s %s %v %s", e.Pane, e.Agent, action, keys, reason)
+	e.Time, e.Pane, e.Agent, e.Title = m.now().Format(time.RFC3339), a.PaneID, a.Agent, title(a)
+	log.Printf("autopilot: %s %s %s %v %s", e.Pane, e.Agent, e.Action, e.Keys, e.Reason)
 	b, _ := json.Marshal(e)
 	if err := os.MkdirAll(m.dir, 0o700); err != nil {
 		return
