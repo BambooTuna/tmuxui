@@ -322,6 +322,10 @@ func TestRequestedApprovalNeedsOwnerQuote(t *testing.T) {
 		{"名指しの依頼が要る操作も、根拠が無ければ通さない", Request{Requests: reqs}, Decision{Decision: "approve", Basis: "named", RequestQuote: "force push しておいて"}, "escalate"},
 		{"名指しの依頼が発言にある", Request{Requests: reqs}, Decision{Decision: "approve", Basis: "named", Keys: []string{"1"}, RequestQuote: "PR作っていいよ"}, "approve"},
 		{"本人待ちはそのまま", Request{Requests: reqs}, Decision{Decision: "escalate", Basis: "requested"}, "escalate"},
+		{"委任セッションで変更を捨てる操作は、無条件の承認と見ても通さない", Request{Requests: reqs, Delegated: true, PendingTool: `[{"tool":"Bash","input":{"command":"echo \"$FILES\" | xargs git checkout -- ; pnpm test"}}]`}, Decision{Decision: "approve", Basis: "always", Keys: []string{"1"}}, "escalate"},
+		{"委任セッションで変更を捨てる操作 (画面だけ)", Request{Requests: reqs, Delegated: true, Screen: "╌╌╌╌\n git reset -q --soft HEAD~2\n╌╌╌╌\nDo you want to proceed?"}, ok, "escalate"},
+		{"委任セッションでもブランチの切り替えは捨てる操作ではない", Request{Requests: reqs, Delegated: true, PendingTool: `[{"tool":"Bash","input":{"command":"git checkout -b fix/x && git stash"}}]`}, ok, "approve"},
+		{"本人のセッションでは、変更を捨てる操作も条件どおりに判断する", Request{Requests: reqs, PendingTool: `[{"tool":"Bash","input":{"command":"git checkout -- a.ts"}}]`}, ok, "approve"},
 		{"本人に回す扱いと見たのに承認、は通さない", Request{Requests: reqs}, Decision{Decision: "approve", Basis: "owner", Keys: []string{"1"}}, "escalate"},
 	}
 	for _, c := range cases {

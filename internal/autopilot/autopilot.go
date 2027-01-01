@@ -379,6 +379,9 @@ func (m *Manager) handle(ctx context.Context, a herdr.Agent, s Settings) error {
 	return nil
 }
 
+// discards は、未コミットの変更や履歴を捨てる git の操作 (checkout -- / restore / reset / clean / stash drop)。
+var discards = regexp.MustCompile(`git\s+(-C\s+\S+\s+)?(checkout\s+(\S+\s+)?--(\s|$)|restore\b|reset\b|clean\b|stash\s+(drop|clear))`)
+
 // requireRequest は、判断の食い違いを承認にしないための最後の確認。
 // 「頼まれた作業の一部だから承認」という判断には、発言の裏付けを求める。
 // 画面とエージェント自身の説明だけで承認に倒れるのを防ぐ: 根拠の書き写しが、判断に渡した発言の中に
@@ -389,6 +392,12 @@ func requireRequest(req Request, d Decision) Decision {
 	// 本人に回す扱い (owner) と見たのに承認、という食い違った判断は通さない
 	if d.Decision == "approve" && d.Basis == "owner" {
 		return Decision{Decision: "escalate", Basis: d.Basis, Reason: "本人に回す扱いの操作と判断されたため、承認しません。" + d.Reason}
+	}
+	// 他のエージェントが起こしたセッションでは、変更を捨てる操作を通さない。同じ作業ツリーで別の担当が動いていることがあり、
+	// 捨てる対象が自分の変更だけかを、判断からは確かめられない
+	if d.Decision == "approve" && req.Delegated &&
+		discards.MatchString(req.PendingTool+"\n"+strings.Join(commandBlock(req.Screen), "\n")) {
+		return Decision{Decision: "escalate", Basis: d.Basis, Reason: "他のエージェントが依頼したセッションで、未コミットの変更や履歴を捨てる操作を含むため、承認しません。" + d.Reason}
 	}
 	if d.Decision != "approve" || (d.Basis != "requested" && d.Basis != "named") {
 		return d
